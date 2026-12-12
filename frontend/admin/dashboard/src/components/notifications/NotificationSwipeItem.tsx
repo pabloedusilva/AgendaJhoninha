@@ -82,7 +82,7 @@ export default function NotificationSwipeItem({ item, onRemove }: Props) {
   const progress = Math.min(1, Math.abs(dx) / threshold)
   const showLeft = dx > 12
   const showRight = dx < -12
-  // Intensidade mais sutil (visual mais próximo do mock):
+  // Intensidade mais sutil do gesto de arrastar:
   // - precisa de mais arrasto para "acender" forte
   // - curva mais suave
   const intensity = Math.min(1, Math.abs(dx) / 200)
@@ -169,7 +169,7 @@ export default function NotificationSwipeItem({ item, onRemove }: Props) {
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        className={`relative rounded-2xl border border-border bg-[#141414] px-4 py-3 will-change-transform transition-[transform] ${
+        className={`relative rounded-2xl border ${item.readAt ? 'border-border opacity-60' : 'border-gold/40'} bg-[#141414] px-4 py-3 will-change-transform transition-[transform] ${
           active ? 'duration-0' : leaving ? 'duration-200 ease-in' : 'duration-300 ease-[cubic-bezier(0.2,0.9,0.2,1)]'
         }`}
         style={{ transform: `translate3d(${dx}px, 0, 0)`, touchAction: 'pan-y' }}
@@ -183,7 +183,10 @@ export default function NotificationSwipeItem({ item, onRemove }: Props) {
 
           <div className="min-w-0 flex-1">
             <div className="flex items-start justify-between gap-3">
-              <p className="text-text font-semibold leading-tight truncate">{item.title}</p>
+              <p className="text-text font-semibold leading-tight truncate flex items-center gap-2">
+                {!item.readAt && <span className="h-2 w-2 rounded-full bg-gold flex-none" />}
+                {item.title}
+              </p>
               <span className="text-[11px] text-text-dim flex-none">{createdLabel}</span>
             </div>
             <p className="text-sm text-text-dim mt-1 leading-snug">
@@ -196,10 +199,10 @@ export default function NotificationSwipeItem({ item, onRemove }: Props) {
                 onClick={() => onRemove(item.id)}
                 onPointerDown={(e) => e.stopPropagation()}
                 className="hidden sm:inline-flex items-center justify-center text-[11px] font-semibold text-red-300/80 hover:text-red-200 transition-colors"
-                aria-label="Remover notificação"
-                title="Remover"
+                aria-label="Marcar notificação como lida"
+                title="Marcar como lida"
               >
-                Remover
+                Marcar como lida
               </button>
             </div>
           </div>

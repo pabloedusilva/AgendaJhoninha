@@ -1,0 +1,182 @@
+/**
+ * Camada de acesso à API pública da barbearia.
+ *
+ * A base é configurável por VITE_API_URL (ver .env.example); sem a
+ * variável, aponta para o backend local de desenvolvimento.
+ * Erros da API chegam no formato { erro: { codigo, mensagem } } e são
+ * convertidos em ErroApi, para a tela exibir a mensagem do servidor.
+ */
+
+const URL_BASE = (import.meta.env.VITE_API_URL ?? 'http://localhost:3000').replace(/\/+$/, '')
+
+export class ErroApi extends Error {
+  readonly status: number
+  readonly codigo?: string
+
+  constructor(mensagem: string, status: number, codigo?: string) {
+    super(mensagem)
+    this.name = 'ErroApi'
+    this.status = status
+    this.codigo = codigo
+  }
+}
+
+export interface PeriodoFuncionamento {
+  abre: string // HH:mm
+  fecha: string // HH:mm
+}
+
+export interface HorarioFuncionamento {
+  diaSemana: number // 0 = domingo ... 6 = sábado
+  periodos: PeriodoFuncionamento[]
+}
+
+export interface Loja {
+  nome: string
+  slogan: string
+  telefone: string
+  whatsapp: string
+  instagram: string
+  endereco: string
+  abertaAgora: boolean
+  horarios: HorarioFuncionamento[]
+}
+
+export interface Barbeiro {
+  id: string
+  nome: string
+  especialidade?: string
+  fotoUrl?: string
+}
+
+export interface Servico {
+  id: string
+  nome: string
+  descricao?: string
+  precoCentavos: number
+  preco: number
+  duracaoMinutos: number
+  imagemUrl?: string
+}
+
+export interface HorarioDisponibilidade {
+  hora: string // HH:mm
+  disponivel: boolean
+}
+
+export interface Disponibilidade {
+  data: string // AAAA-MM-DD
+  duracaoMinutos: number
+  horarios: HorarioDisponibilidade[]
+}
+
+export type StatusAgendamento = 'confirmado' | 'concluido' | 'cancelado' | 'faltou'
+
+export interface Agendamento {
+  id: string
+  barbeiroId: string
+  barbeiroNome: string
+  servicoId: string
+  servicoNome: string
+  clienteNome: string
+  clienteTelefone: string
+  data: string // AAAA-MM-DD
+  hora: string // HH:mm
+  inicio: string // ISO
+  fim: string // ISO
+  precoCentavos: number
+  preco: number
+  status: StatusAgendamento
+  observacoes?: string
+  criadoEm: string // ISO
+}
+
+export interface NovoAgendamento {
+  barbeiroId: string
+  servicoId: string
+  data: string // AAAA-MM-DD
+  hora: string // HH:mm
+  clienteNome: string
+  clienteTelefone: string
+  observacoes?: string
+}
+
+async function requisitar<T>(caminho: string, opcoes?: RequestInit): Promise<T> {
+  let resposta: Response
+  try {
+    resposta = await fetch(`${URL_BASE}${caminho}`, {
+      ...opcoes,
+      headers: {
+        ...(opcoes?.body ? { 'Content-Type': 'application/json' } : {}),
+        ...opcoes?.headers,
+      },
+    })
+  } catch {
+    throw new ErroApi('Não foi possível conectar ao servidor. Verifique sua conexão e tente novamente.', 0)
+  }
+
+  const corpo = (await resposta.json().catch(() => null)) as
+    | { erro?: { codigo?: string; mensagem?: string } }
+    | null
+
+  if (!resposta.ok) {
+    throw new ErroApi(
+      corpo?.erro?.mensagem ?? 'Algo deu errado. Tente novamente em instantes.',
+      resposta.status,
+      corpo?.erro?.codigo,
+    )
+  }
+
+  return corpo as T
+}
+
+/** Dados da loja: nome, contatos, se está aberta agora e horários da semana. */
+export function buscarLoja(): Promise<Loja> {
+  return requisitar<Loja>('/api/publico/loja')
+}
+
+export async function buscarBarbeiros(): Promise<Barbeiro[]> {
+  const { barbeiros } = await requisitar<{ barbeiros: Barbeiro[] }>('/api/publico/barbeiros')
+  return barbeiros
+}
+
+export async function buscarServicos(): Promise<Servico[]> {
+  const { servicos } = await requisitar<{ servicos: Servico[] }>('/api/publico/servicos')
+  return servicos
+}
+
+/** Grade de horários do dia, já marcando ocupados e horários passados. */
+export function buscarDisponibilidade(
+  barbeiroId: string,
+  servicoId: string,
+  data: string,
+): Promise<Disponibilidade> {
+  const parametros = new URLSearchParams({ barbeiroId, servicoId, data })
+  return requisitar<Disponibilidade>(`/api/publico/disponibilidade?${parametros}`)
+}
+
+/** Cria o agendamento; horário ocupado volta como ErroApi com status 409. */
+export async function criarAgendamento(dados: NovoAgendamento): Promise<Agendamento> {
+  const { agendamento } = await requisitar<{ agendamento: Agendamento }>('/api/publico/agendamentos', {
+    method: 'POST',
+    body: JSON.stringify(dados),
+  })
+  return agendamento
+}
+
+/** Agendamentos do cliente pelo telefone, mais recentes primeiro. */
+export async function buscarAgendamentos(telefone: string): Promise<Agendamento[]> {
+  const parametros = new URLSearchParams({ telefone })
+  const { agendamentos } = await requisitar<{ agendamentos: Agendamento[] }>(
+    `/api/publico/agendamentos?${parametros}`,
+  )
+  return agendamentos
+}
+
+export async function cancelarAgendamento(id: string, telefone: string): Promise<Agendamento> {
+  const { agendamento } = await requisitar<{ agendamento: Agendamento }>(
+    `/api/publico/agendamentos/${encodeURIComponent(id)}/cancelar`,
+    { method: 'PATCH', body: JSON.stringify({ telefone }) },
+  )
+  return agendamento
+}

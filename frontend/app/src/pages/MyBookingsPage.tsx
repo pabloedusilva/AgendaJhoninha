@@ -1,19 +1,23 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useMyBookings } from '@context/MyBookingsContext'
-import { fetchUserBookings } from '@data/mockBookings'
+import { buscarAgendamentos, cancelarAgendamento, type Agendamento } from '@/servicos/api'
 import FilterTabs from '@components/bookings/FilterTabs'
 import BookingCard from '@components/bookings/BookingCard'
 import CancelConfirmModal from '@components/bookings/CancelConfirmModal'
 import NotificationPermissionModal from '@components/bookings/NotificationPermissionModal'
 import Button from '@components/ui/Button'
 import { useNotificationPermission } from '@/hooks/useNotificationPermission'
-import type { Booking } from '@/types/bookings'
+import { ROTULOS_STATUS } from '@/types/bookings'
 
 export default function MyBookingsPage() {
   const navigate = useNavigate()
   const { userPhone, filter, setFilter, bookings, setBookings, isLoading, setIsLoading } = useMyBookings()
-  const [bookingToCancel, setBookingToCancel] = useState<Booking | null>(null)
+  const [bookingToCancel, setBookingToCancel] = useState<Agendamento | null>(null)
+  const [erroCarregamento, setErroCarregamento] = useState<string | null>(null)
+  const [tentativaCarregamento, setTentativaCarregamento] = useState(0)
+  const [cancelando, setCancelando] = useState(false)
+  const [erroCancelamento, setErroCancelamento] = useState<string | null>(null)
   const [showNotificationModal, setShowNotificationModal] = useState(false)
   const [hasCheckedNotifications, setHasCheckedNotifications] = useState(false)
   
@@ -51,21 +55,26 @@ export default function MyBookingsPage() {
   useEffect(() => {
     if (!userPhone || !hasCheckedNotifications) return
 
-    // Fetch bookings from API (currently mock)
+    // Busca os agendamentos do cliente pelo telefone
+    let ativo = true
     const loadBookings = async () => {
       setIsLoading(true)
+      setErroCarregamento(null)
       try {
-        const data = await fetchUserBookings(userPhone)
-        setBookings(data.bookings)
+        const agendamentos = await buscarAgendamentos(userPhone)
+        if (ativo) setBookings(agendamentos)
       } catch (error) {
-        console.error('Failed to load bookings:', error)
+        if (ativo) setErroCarregamento(error instanceof Error ? error.message : 'Não foi possível carregar seus agendamentos.')
       } finally {
-        setIsLoading(false)
+        if (ativo) setIsLoading(false)
       }
     }
 
     loadBookings()
-  }, [userPhone, hasCheckedNotifications, setBookings, setIsLoading])
+    return () => {
+      ativo = false
+    }
+  }, [userPhone, hasCheckedNotifications, tentativaCarregamento, setBookings, setIsLoading])
 
   const handleAllowNotifications = async () => {
     await requestPermission()
@@ -77,32 +86,29 @@ export default function MyBookingsPage() {
     setShowNotificationModal(false)
   }
 
-  const handleCancelBooking = async (bookingId: string) => {
+  const handleCancelBooking = (bookingId: string) => {
     const booking = bookings.find(b => b.id === bookingId)
     if (booking) {
+      setErroCancelamento(null)
       setBookingToCancel(booking)
     }
   }
 
   const confirmCancelBooking = async () => {
-    if (!bookingToCancel) return
+    if (!bookingToCancel || !userPhone || cancelando) return
 
-    // TODO: Replace with actual API call when backend is ready
-    // DELETE /api/bookings/{bookingToCancel.id} or PATCH /api/bookings/{bookingToCancel.id} with status: 'cancelled'
-    
-    // Update localStorage
-    const localBookings = JSON.parse(localStorage.getItem('userBookings') || '[]')
-    const updatedLocalBookings = localBookings.map((b: any) => 
-      b.id === bookingToCancel.id ? { ...b, status: 'cancelled' } : b
-    )
-    localStorage.setItem('userBookings', JSON.stringify(updatedLocalBookings))
-    
-    // Update state
-    const updatedBookings = bookings.map(b => 
-      b.id === bookingToCancel.id ? { ...b, status: 'cancelled' as const } : b
-    )
-    setBookings(updatedBookings)
-    setBookingToCancel(null)
+    setCancelando(true)
+    setErroCancelamento(null)
+    try {
+      const atualizado = await cancelarAgendamento(bookingToCancel.id, userPhone)
+      setBookings(bookings.map(b => (b.id === atualizado.id ? atualizado : b)))
+      setBookingToCancel(null)
+    } catch (error) {
+      // Mantém o modal aberto mostrando a mensagem do servidor
+      setErroCancelamento(error instanceof Error ? error.message : 'Não foi possível cancelar o agendamento.')
+    } finally {
+      setCancelando(false)
+    }
   }
 
   const filteredBookings = useMemo(() => {
@@ -135,12 +141,19 @@ export default function MyBookingsPage() {
             <FilterTabs currentFilter={filter} onFilterChange={setFilter} />
           </div>
 
-          {filteredBookings.length === 0 ? (
+          {erroCarregamento ? (
+            <div className="text-center py-12 grid gap-4 justify-items-center">
+              <div className="text-red-400 text-lg" role="alert">{erroCarregamento}</div>
+              <Button variant="primary" onClick={() => setTentativaCarregamento((n) => n + 1)}>
+                Tentar novamente
+              </Button>
+            </div>
+          ) : filteredBookings.length === 0 ? (
             <div className="text-center py-12">
               <div className="text-text/50 text-lg mb-4">
-                {filter.status === 'all' 
+                {filter.status === 'all'
                   ? 'Nenhum agendamento encontrado'
-                  : `Nenhum agendamento ${filter.status === 'scheduled' ? 'agendado' : filter.status === 'completed' ? 'concluído' : 'cancelado'}`
+                  : `Nenhum agendamento ${ROTULOS_STATUS[filter.status].toLowerCase()}`
                 }
               </div>
               <Button variant="primary" onClick={() => navigate('/agendar')}>
@@ -167,8 +180,10 @@ export default function MyBookingsPage() {
         <CancelConfirmModal
           onConfirm={confirmCancelBooking}
           onCancel={() => setBookingToCancel(null)}
-          bookingTime={bookingToCancel.time}
-          bookingDate={bookingToCancel.date}
+          bookingTime={bookingToCancel.hora}
+          bookingDate={bookingToCancel.data}
+          carregando={cancelando}
+          erro={erroCancelamento}
         />
       )}
 

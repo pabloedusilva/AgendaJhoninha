@@ -1,9 +1,10 @@
-import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom'
+import { Outlet, NavLink, useLocation } from 'react-router-dom'
 import { useState, useEffect } from 'react'
 import { useOfflineDetection } from '@barber/hooks/useOfflineDetection'
 import NotificationsBell from '@barber/components/notifications/NotificationsBell'
 import NotificationsPanel from '@barber/components/notifications/NotificationsPanel'
 import { useNotifications } from '@barber/features/notifications/hooks/useNotifications'
+import LogoutButton from '@auth/components/LogoutButton'
 
 // ── NavItem definition ────────────────────────────────────────────────────────
 interface NavItem {
@@ -92,7 +93,6 @@ const navItems: NavItem[] = [
 // NavbarV2 – drawer-style sidebar layout
 // ═══════════════════════════════════════════════════════════════════════════════
 export default function NavbarV2() {
-  const navigate = useNavigate()
 
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [showNotifications, setShowNotifications] = useState(false)
@@ -107,11 +107,6 @@ export default function NavbarV2() {
     setSidebarOpen(false)
   }, [location.pathname])
 
-  const handleLogout = () => {
-    localStorage.removeItem('barber_auth_demo')
-    localStorage.removeItem('barber_remember')
-    navigate('/login')
-  }
 
   return (
     <div className="navv2-shell">
@@ -165,7 +160,7 @@ export default function NavbarV2() {
 
         {/* Footer – Logout */}
         <div className="pt-4 mt-2 border-t border-border/80">
-          <button type="button" className="navv2-logout-btn" onClick={handleLogout}>
+          <LogoutButton className="navv2-logout-btn">
             <span className="w-[18px] h-[18px] flex items-center justify-center flex-shrink-0">
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"
                 strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.7}>
@@ -173,7 +168,7 @@ export default function NavbarV2() {
               </svg>
             </span>
             <span className="navv2-logout-label">Sair</span>
-          </button>
+          </LogoutButton>
         </div>
       </aside>
 

@@ -1,0 +1,299 @@
+/**
+ * Rotas do painel administrativo.
+ * Todas exigem access token de admin, exceto login/refresh/logout,
+ * que são protegidas por rate limit e verificação de Origin.
+ */
+import { Router } from 'express'
+import { assincrono } from '../middlewares/erros.js'
+import { exigirAdmin } from '../middlewares/autenticacao.js'
+import { exigirOrigemPermitida, limiteLogin } from '../middlewares/seguranca.js'
+import {
+  NOME_COOKIE_REFRESH,
+  login,
+  logout,
+  opcoesCookieRefresh,
+  renovarSessao,
+  trocarSenha,
+} from '../modulos/autenticacao/autenticacao.servico.js'
+import {
+  atualizarBarbeiro,
+  atualizarPerfil,
+  atualizarServico,
+  criarBarbeiro,
+  criarBloqueio,
+  criarServico,
+  definirFuncionamento,
+  desativarBarbeiro,
+  desativarServico,
+  estatisticas,
+  listarBarbeiros,
+  listarBloqueios,
+  listarFuncionamento,
+  listarNotificacoes,
+  listarServicos,
+  marcarNotificacaoLida,
+  obterPerfil,
+  removerBloqueio,
+} from '../modulos/catalogo/catalogo.servico.js'
+import {
+  alterarStatusAgendamento,
+  buscarAgendamentoAdmin,
+  criarAgendamento,
+  listarAgendamentosAdmin,
+} from '../modulos/agendamentos/agendamentos.servico.js'
+import {
+  dataLocal,
+  esquemaAtualizarBarbeiro,
+  esquemaAtualizarServico,
+  esquemaBarbeiro,
+  esquemaBloqueio,
+  esquemaFuncionamento,
+  esquemaLogin,
+  esquemaNovoAgendamento,
+  esquemaPerfil,
+  esquemaServico,
+  esquemaStatus,
+  esquemaTrocarSenha,
+  uuid,
+} from './validacoes.js'
+import { z } from 'zod'
+
+export const rotasAdmin = Router()
+
+function lerCookie(requisicao, nome) {
+  const cabecalho = requisicao.get('cookie') ?? ''
+  for (const parte of cabecalho.split(';')) {
+    const [chave, ...resto] = parte.trim().split('=')
+    if (chave === nome) return decodeURIComponent(resto.join('='))
+  }
+  return undefined
+}
+
+function responderSessao(resposta, sessao) {
+  resposta.cookie(NOME_COOKIE_REFRESH, sessao.refreshToken, opcoesCookieRefresh())
+  resposta.json({ accessToken: sessao.accessToken, administrador: sessao.administrador })
+}
+
+// --- Autenticação -----------------------------------------------------
+
+rotasAdmin.post(
+  '/autenticacao/login',
+  limiteLogin,
+  exigirOrigemPermitida,
+  assincrono(async (requisicao, resposta) => {
+    const { usuario, senha } = esquemaLogin.parse(requisicao.body)
+    responderSessao(resposta, await login(usuario, senha))
+  }),
+)
+
+rotasAdmin.post(
+  '/autenticacao/renovar',
+  exigirOrigemPermitida,
+  assincrono(async (requisicao, resposta) => {
+    responderSessao(resposta, await renovarSessao(lerCookie(requisicao, NOME_COOKIE_REFRESH)))
+  }),
+)
+
+rotasAdmin.post(
+  '/autenticacao/logout',
+  exigirOrigemPermitida,
+  assincrono(async (requisicao, resposta) => {
+    await logout(lerCookie(requisicao, NOME_COOKIE_REFRESH))
+    resposta.clearCookie(NOME_COOKIE_REFRESH, { ...opcoesCookieRefresh(), maxAge: undefined })
+    resposta.status(204).end()
+  }),
+)
+
+// Daqui para baixo, tudo exige admin autenticado.
+rotasAdmin.use(exigirAdmin)
+
+rotasAdmin.get('/autenticacao/eu', (requisicao, resposta) => {
+  resposta.json({ administrador: requisicao.administrador })
+})
+
+rotasAdmin.put(
+  '/autenticacao/senha',
+  assincrono(async (requisicao, resposta) => {
+    const { senhaAtual, novaSenha } = esquemaTrocarSenha.parse(requisicao.body)
+    await trocarSenha(requisicao.administrador.id, senhaAtual, novaSenha)
+    resposta.status(204).end()
+  }),
+)
+
+// --- Agendamentos -----------------------------------------------------
+
+const esquemaListaAdmin = z.object({
+  data: dataLocal.optional(),
+  status: z.enum(['confirmado', 'concluido', 'cancelado', 'faltou']).optional(),
+  barbeiroId: uuid.optional(),
+  limite: z.coerce.number().int().min(1).max(500).default(100),
+  deslocamento: z.coerce.number().int().min(0).default(0),
+})
+
+rotasAdmin.get(
+  '/agendamentos',
+  assincrono(async (requisicao, resposta) => {
+    const consulta = esquemaListaAdmin.parse(requisicao.query)
+    resposta.json({ agendamentos: await listarAgendamentosAdmin(consulta) })
+  }),
+)
+
+rotasAdmin.post(
+  '/agendamentos',
+  assincrono(async (requisicao, resposta) => {
+    const dados = esquemaNovoAgendamento.parse(requisicao.body)
+    resposta.status(201).json({ agendamento: await criarAgendamento(dados) })
+  }),
+)
+
+rotasAdmin.get(
+  '/agendamentos/:id',
+  assincrono(async (requisicao, resposta) => {
+    resposta.json({ agendamento: await buscarAgendamentoAdmin(uuid.parse(requisicao.params.id)) })
+  }),
+)
+
+rotasAdmin.patch(
+  '/agendamentos/:id/status',
+  assincrono(async (requisicao, resposta) => {
+    const id = uuid.parse(requisicao.params.id)
+    const { status } = esquemaStatus.parse(requisicao.body)
+    resposta.json({ agendamento: await alterarStatusAgendamento(id, status) })
+  }),
+)
+
+// --- Barbeiros e serviços ---------------------------------------------
+
+rotasAdmin.get(
+  '/barbeiros',
+  assincrono(async (_requisicao, resposta) => {
+    resposta.json({ barbeiros: await listarBarbeiros({ apenasAtivos: false }) })
+  }),
+)
+
+rotasAdmin.post(
+  '/barbeiros',
+  assincrono(async (requisicao, resposta) => {
+    resposta.status(201).json({ barbeiro: await criarBarbeiro(esquemaBarbeiro.parse(requisicao.body)) })
+  }),
+)
+
+rotasAdmin.patch(
+  '/barbeiros/:id',
+  assincrono(async (requisicao, resposta) => {
+    const id = uuid.parse(requisicao.params.id)
+    resposta.json({ barbeiro: await atualizarBarbeiro(id, esquemaAtualizarBarbeiro.parse(requisicao.body)) })
+  }),
+)
+
+rotasAdmin.delete(
+  '/barbeiros/:id',
+  assincrono(async (requisicao, resposta) => {
+    resposta.json({ barbeiro: await desativarBarbeiro(uuid.parse(requisicao.params.id)) })
+  }),
+)
+
+rotasAdmin.get(
+  '/servicos',
+  assincrono(async (_requisicao, resposta) => {
+    resposta.json({ servicos: await listarServicos({ apenasAtivos: false }) })
+  }),
+)
+
+rotasAdmin.post(
+  '/servicos',
+  assincrono(async (requisicao, resposta) => {
+    resposta.status(201).json({ servico: await criarServico(esquemaServico.parse(requisicao.body)) })
+  }),
+)
+
+rotasAdmin.patch(
+  '/servicos/:id',
+  assincrono(async (requisicao, resposta) => {
+    const id = uuid.parse(requisicao.params.id)
+    resposta.json({ servico: await atualizarServico(id, esquemaAtualizarServico.parse(requisicao.body)) })
+  }),
+)
+
+rotasAdmin.delete(
+  '/servicos/:id',
+  assincrono(async (requisicao, resposta) => {
+    resposta.json({ servico: await desativarServico(uuid.parse(requisicao.params.id)) })
+  }),
+)
+
+// --- Funcionamento, bloqueios, perfil, notificações, estatísticas -----
+
+rotasAdmin.get(
+  '/barbeiros/:id/funcionamento',
+  assincrono(async (requisicao, resposta) => {
+    resposta.json({ periodos: await listarFuncionamento(uuid.parse(requisicao.params.id)) })
+  }),
+)
+
+rotasAdmin.put(
+  '/barbeiros/:id/funcionamento',
+  assincrono(async (requisicao, resposta) => {
+    const id = uuid.parse(requisicao.params.id)
+    const { periodos } = esquemaFuncionamento.parse(requisicao.body)
+    resposta.json({ periodos: await definirFuncionamento(id, periodos) })
+  }),
+)
+
+rotasAdmin.get(
+  '/bloqueios',
+  assincrono(async (_requisicao, resposta) => {
+    resposta.json({ bloqueios: await listarBloqueios() })
+  }),
+)
+
+rotasAdmin.post(
+  '/bloqueios',
+  assincrono(async (requisicao, resposta) => {
+    resposta.status(201).json({ bloqueio: await criarBloqueio(esquemaBloqueio.parse(requisicao.body)) })
+  }),
+)
+
+rotasAdmin.delete(
+  '/bloqueios/:id',
+  assincrono(async (requisicao, resposta) => {
+    await removerBloqueio(uuid.parse(requisicao.params.id))
+    resposta.status(204).end()
+  }),
+)
+
+rotasAdmin.get(
+  '/perfil',
+  assincrono(async (_requisicao, resposta) => {
+    resposta.json({ perfil: await obterPerfil() })
+  }),
+)
+
+rotasAdmin.put(
+  '/perfil',
+  assincrono(async (requisicao, resposta) => {
+    resposta.json({ perfil: await atualizarPerfil(esquemaPerfil.parse(requisicao.body)) })
+  }),
+)
+
+rotasAdmin.get(
+  '/notificacoes',
+  assincrono(async (_requisicao, resposta) => {
+    resposta.json({ notificacoes: await listarNotificacoes() })
+  }),
+)
+
+rotasAdmin.patch(
+  '/notificacoes/:id/lida',
+  assincrono(async (requisicao, resposta) => {
+    await marcarNotificacaoLida(uuid.parse(requisicao.params.id))
+    resposta.status(204).end()
+  }),
+)
+
+rotasAdmin.get(
+  '/estatisticas',
+  assincrono(async (_requisicao, resposta) => {
+    resposta.json({ estatisticas: await estatisticas() })
+  }),
+)

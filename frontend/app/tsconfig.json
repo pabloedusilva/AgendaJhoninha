@@ -21,7 +21,6 @@
       "@client/*": ["./src/*"],
       "@components/*": ["./src/components/*"],
       "@context/*": ["./src/context/*"],
-      "@data/*": ["./src/data/*"],
       "@types/*": ["./src/types/*"],
       "@utils/*": ["./src/utils/*"],
       "@pages/*": ["./src/pages/*"]

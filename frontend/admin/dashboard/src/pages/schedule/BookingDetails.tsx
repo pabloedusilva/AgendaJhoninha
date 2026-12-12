@@ -1,88 +1,63 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useCallback } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { createPortal } from 'react-dom'
-import { getMockBookings, type Booking } from '@barber/data/mockBookings'
-import { useNotifications } from '@barber/features/notifications/hooks/useNotifications'
-
-// TODO: Backend Integration
-// GET /api/bookings/:id - Get booking details
-// PATCH /api/bookings/:id - Update booking
-// DELETE /api/bookings/:id - Cancel booking
+import type { Booking } from '@barber/types/bookings'
+import { useNotification } from '../../contexts/NotificationContext'
+import { formatPhone } from '../../utils/format'
+import {
+  alterarStatusAgendamento,
+  mensagemDeErro,
+  obterAgendamento,
+  paraBookingUi,
+  type StatusAgendamentoApi,
+} from '@barber/lib/api'
 
 export default function BookingDetails() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const { addFromBooking } = useNotifications()
+  const { showSuccess, showError } = useNotification()
   const [booking, setBooking] = useState<Booking | null>(null)
   const [isLoading, setIsLoading] = useState(true)
+  const [erro, setErro] = useState<string | null>(null)
   const [showCancelModal, setShowCancelModal] = useState(false)
+  const [atualizando, setAtualizando] = useState(false)
 
-  useEffect(() => {
-    document.title = 'Agenda Jhoninha | Detalhes do Agendamento';
-    loadBooking()
-  }, [id])
-
-  const loadBooking = () => {
+  const loadBooking = useCallback(async () => {
+    if (!id) return
     setIsLoading(true)
+    setErro(null)
     try {
-      const bookingsRaw = localStorage.getItem('userBookings')
-      let allBookings: Booking[] = bookingsRaw ? JSON.parse(bookingsRaw) : []
-      
-      // Se não houver bookings no localStorage, usa dados mockados
-      if (allBookings.length === 0) {
-        allBookings = getMockBookings()
-      }
-      
-      const found = allBookings.find(b => b.id === id)
-      setBooking(found || null)
+      setBooking(paraBookingUi(await obterAgendamento(id)))
     } catch (error) {
-      console.error('Error loading booking:', error)
+      setErro(mensagemDeErro(error, 'Não foi possível carregar o agendamento.'))
+      setBooking(null)
     } finally {
       setIsLoading(false)
     }
-  }
+  }, [id])
 
-  const handleCancelBooking = () => {
+  useEffect(() => {
+    document.title = 'Agenda Jhoninha | Detalhes do Agendamento'
+    loadBooking()
+  }, [loadBooking])
+
+  const mudarStatus = async (status: StatusAgendamentoApi, sucesso: string) => {
     if (!booking) return
-
+    setAtualizando(true)
     try {
-      const bookingsRaw = localStorage.getItem('userBookings')
-      let allBookings: Booking[] = bookingsRaw ? JSON.parse(bookingsRaw) : []
-      
-      // Se não houver bookings no localStorage, usa dados mockados
-      if (allBookings.length === 0) {
-        allBookings = getMockBookings()
-      }
-      
-      const updated = allBookings.map(b =>
-        b.id === booking.id ? { 
-          ...b, 
-          status: 'cancelled' as const,
-          cancelledBy: 'admin' as const,
-          cancelledAt: new Date().toISOString()
-        } : b
-      )
-      localStorage.setItem('userBookings', JSON.stringify(updated))
-      addFromBooking({ 
-        ...booking, 
-        status: 'cancelled',
-        cancelledBy: 'admin',
-        cancelledAt: new Date().toISOString()
-      }, 'booking_cancelled')
-      setBooking({ 
-        ...booking, 
-        status: 'cancelled',
-        cancelledBy: 'admin',
-        cancelledAt: new Date().toISOString()
-      })
+      setBooking(paraBookingUi(await alterarStatusAgendamento(booking.id, status)))
       setShowCancelModal(false)
+      showSuccess(sucesso)
     } catch (error) {
-      console.error('Error cancelling booking:', error)
+      showError('Erro ao atualizar', mensagemDeErro(error))
+    } finally {
+      setAtualizando(false)
     }
   }
 
   const formatDate = (dateStr: string) => {
-    const date = new Date(dateStr)
+    const [ano, mes, dia] = dateStr.split('-').map(Number)
+    const date = new Date(ano, mes - 1, dia)
     return date.toLocaleDateString('pt-BR', {
       weekday: 'long',
       day: '2-digit',
@@ -127,7 +102,12 @@ export default function BookingDetails() {
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
             </svg>
           </div>
-          <p className="text-text-dim">Agendamento não encontrado</p>
+          <p className="text-text-dim">{erro ?? 'Agendamento não encontrado'}</p>
+          {erro && (
+            <button onClick={loadBooking} className="btn btn-primary mt-6">
+              Tentar novamente
+            </button>
+          )}
         </div>
       </div>
     )
@@ -137,7 +117,8 @@ export default function BookingDetails() {
     const info = {
       scheduled: { label: 'Agendado', class: 'badge badge-scheduled' },
       completed: { label: 'Concluído', class: 'badge badge-completed' },
-      cancelled: { label: 'Cancelado', class: 'badge badge-cancelled' }
+      cancelled: { label: 'Cancelado', class: 'badge badge-cancelled' },
+      no_show: { label: 'Faltou', class: 'badge badge-cancelled' }
     }
     return info[status as keyof typeof info]
   }
@@ -183,7 +164,7 @@ export default function BookingDetails() {
             </div>
             <div>
               <p className="text-sm text-text-dim mb-1">Telefone</p>
-              <p className="text-text font-medium">{booking.clientPhone}</p>
+              <p className="text-text font-medium">{formatPhone(booking.clientPhone)}</p>
             </div>
           </div>
         </div>
@@ -232,57 +213,61 @@ export default function BookingDetails() {
           </div>
         </div>
 
-        {/* Cancellation Info - Only if cancelled */}
-        {booking.status === 'cancelled' && booking.cancelledBy && (
-          <div className="card md:col-span-2 bg-red-500/5 border-red-500/20">
-            <h2 className="text-xl font-semibold text-text mb-4 flex items-center gap-2">
-              <svg className="w-5 h-5 text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
-              Informações do Cancelamento
-            </h2>
-            <div className="grid md:grid-cols-2 gap-4">
-              <div>
-                <p className="text-sm text-text-dim mb-1">Cancelado por</p>
-                <p className="text-text font-medium">
-                  {booking.cancelledBy === 'admin' ? 'Administrador' : 'Cliente'}
-                </p>
-              </div>
-              {booking.cancelledAt && (
-                <div>
-                  <p className="text-sm text-text-dim mb-1">Data do Cancelamento</p>
-                  <p className="text-text font-medium">
-                    {new Date(booking.cancelledAt).toLocaleString('pt-BR', {
-                      day: '2-digit',
-                      month: '2-digit',
-                      year: 'numeric',
-                      hour: '2-digit',
-                      minute: '2-digit'
-                    })}
-                  </p>
-                </div>
-              )}
-            </div>
+        {/* Observações do agendamento */}
+        {booking.notes && (
+          <div className="card md:col-span-2">
+            <h2 className="text-xl font-semibold text-text mb-4">Observações</h2>
+            <p className="text-text font-medium">{booking.notes}</p>
           </div>
         )}
       </div>
 
       {/* Actions */}
       {booking.status === 'scheduled' && (
-        <div className="card animate-fade-in-delayed bg-red-500/5 border-red-500/20">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div>
-              <h3 className="text-lg font-semibold text-text mb-1">Cancelar Agendamento</h3>
-              <p className="text-sm text-text-dim">
-                Esta ação não pode ser desfeita. O cliente será notificado sobre o cancelamento.
-              </p>
+        <div className="grid gap-4 animate-fade-in-delayed">
+          <div className="card">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              <div>
+                <h3 className="text-lg font-semibold text-text mb-1">Finalizar Atendimento</h3>
+                <p className="text-sm text-text-dim">
+                  Marque como concluído ao terminar, ou registre a falta do cliente.
+                </p>
+              </div>
+              <div className="flex gap-3">
+                <button
+                  onClick={() => mudarStatus('faltou', 'Falta registrada')}
+                  disabled={atualizando}
+                  className="btn btn-outline border-orange-400/30 text-orange-400 hover:bg-orange-400/10 whitespace-nowrap"
+                >
+                  Faltou
+                </button>
+                <button
+                  onClick={() => mudarStatus('concluido', 'Agendamento concluído!')}
+                  disabled={atualizando}
+                  className="btn btn-primary whitespace-nowrap"
+                >
+                  Concluir
+                </button>
+              </div>
             </div>
-            <button
-              onClick={() => setShowCancelModal(true)}
-              className="btn btn-danger whitespace-nowrap"
-            >
-              Cancelar Agendamento
-            </button>
+          </div>
+
+          <div className="card bg-red-500/5 border-red-500/20">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              <div>
+                <h3 className="text-lg font-semibold text-text mb-1">Cancelar Agendamento</h3>
+                <p className="text-sm text-text-dim">
+                  Esta ação não pode ser desfeita. O cliente será notificado sobre o cancelamento.
+                </p>
+              </div>
+              <button
+                onClick={() => setShowCancelModal(true)}
+                disabled={atualizando}
+                className="btn btn-danger whitespace-nowrap"
+              >
+                Cancelar Agendamento
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -300,14 +285,16 @@ export default function BookingDetails() {
               <button
                 onClick={() => setShowCancelModal(false)}
                 className="btn btn-outline flex-1"
+                disabled={atualizando}
               >
                 Voltar
               </button>
               <button
-                onClick={handleCancelBooking}
+                onClick={() => mudarStatus('cancelado', 'Agendamento cancelado')}
                 className="btn btn-danger flex-1"
+                disabled={atualizando}
               >
-                Confirmar Cancelamento
+                {atualizando ? 'Cancelando...' : 'Confirmar Cancelamento'}
               </button>
             </div>
             </div>

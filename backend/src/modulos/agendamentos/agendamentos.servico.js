@@ -1,0 +1,197 @@
+/**
+ * Regras de agendamento.
+ *
+ * Preço, nome e duração são resolvidos no servidor a partir do serviço
+ * gravado no banco; nada disso é aceito do cliente. A criação roda em
+ * transação e a constraint de exclusão do banco é a garantia final
+ * contra dois clientes pegarem o mesmo horário ao mesmo tempo.
+ */
+import { consultar, comTransacao } from '../../database/conexao.js'
+import { dataLocalDe, horaLocalDe, localParaUtc } from '../../utilitarios/datas.js'
+import { conflito, naoEncontrado, requisicaoInvalida } from '../../utilitarios/erros.js'
+import { buscarBarbeiroAtivo, buscarServicoAtivo, validarIntervaloAgendavel } from '../disponibilidade/disponibilidade.servico.js'
+
+const ANTECEDENCIA_MINIMA_MINUTOS = 30
+const ANTECEDENCIA_MAXIMA_DIAS = 60
+
+export function formatarAgendamento(linha) {
+  const inicio = new Date(linha.inicio)
+  return {
+    id: linha.id,
+    barbeiroId: linha.barbeiro_id,
+    barbeiroNome: linha.barbeiro_nome,
+    servicoId: linha.servico_id,
+    servicoNome: linha.servico_nome,
+    clienteNome: linha.cliente_nome,
+    clienteTelefone: linha.cliente_telefone,
+    data: dataLocalDe(inicio),
+    hora: horaLocalDe(inicio),
+    inicio: inicio.toISOString(),
+    fim: new Date(linha.fim).toISOString(),
+    precoCentavos: linha.preco_centavos,
+    preco: linha.preco_centavos / 100,
+    status: linha.status,
+    observacoes: linha.observacoes ?? undefined,
+    criadoEm: new Date(linha.criado_em).toISOString(),
+  }
+}
+
+const SELECAO_AGENDAMENTO = `
+  SELECT a.id, a.barbeiro_id, b.nome AS barbeiro_nome,
+         a.servico_id, s.nome AS servico_nome,
+         c.nome AS cliente_nome, c.telefone AS cliente_telefone,
+         a.inicio, a.fim, a.preco_centavos, a.status, a.observacoes, a.criado_em
+    FROM agendamentos a
+    JOIN barbeiros b ON b.id = a.barbeiro_id
+    JOIN servicos s ON s.id = a.servico_id
+    JOIN clientes c ON c.id = a.cliente_id`
+
+export async function criarAgendamento({ barbeiroId, servicoId, data, hora, clienteNome, clienteTelefone, observacoes }) {
+  const [barbeiro, servico] = await Promise.all([buscarBarbeiroAtivo(barbeiroId), buscarServicoAtivo(servicoId)])
+  void barbeiro
+  const inicioPretendido = localParaUtc(data, hora)
+  const agora = new Date()
+  if (inicioPretendido.getTime() < agora.getTime() + ANTECEDENCIA_MINIMA_MINUTOS * 60_000) {
+    throw requisicaoInvalida('Escolha um horário com pelo menos 30 minutos de antecedência.')
+  }
+  if (inicioPretendido.getTime() > agora.getTime() + ANTECEDENCIA_MAXIMA_DIAS * 24 * 60 * 60 * 1000) {
+    throw requisicaoInvalida(`Agendamentos podem ser feitos com até ${ANTECEDENCIA_MAXIMA_DIAS} dias de antecedência.`)
+  }
+
+  return comTransacao(async (cliente) => {
+    const validacao = await validarIntervaloAgendavel(cliente, {
+      barbeiroId,
+      data,
+      hora,
+      duracaoMinutos: servico.duracao_minutos,
+    })
+    if (!validacao.ok) {
+      throw conflito(
+        validacao.motivo === 'bloqueado'
+          ? 'Este horário está bloqueado na agenda. Escolha outro horário.'
+          : 'Este horário está fora do funcionamento da barbearia.',
+      )
+    }
+    const { rows: clientes } = await cliente.query(
+      `INSERT INTO clientes (nome, telefone) VALUES ($1, $2)
+       ON CONFLICT (telefone) DO UPDATE SET nome = EXCLUDED.nome, atualizado_em = now()
+       RETURNING id`,
+      [clienteNome, clienteTelefone],
+    )
+    // Se outra requisição pegar o horário ao mesmo tempo, a constraint
+    // de exclusão recusa esta inserção (erro 23P01 -> HTTP 409).
+    const { rows } = await cliente.query(
+      `INSERT INTO agendamentos (barbeiro_id, servico_id, cliente_id, inicio, fim, preco_centavos, observacoes)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       RETURNING id`,
+      [barbeiroId, servicoId, clientes[0].id, validacao.inicio, validacao.fim, servico.preco_centavos, observacoes ?? null],
+    )
+    await cliente.query(
+      `INSERT INTO notificacoes (tipo, titulo, mensagem, agendamento_id)
+       VALUES ('novo_agendamento', 'Novo agendamento', $1, $2)`,
+      [
+        `${clienteNome} agendou ${servico.nome} para ${data.split('-').reverse().join('/')} às ${hora}.`,
+        rows[0].id,
+      ],
+    )
+    const { rows: completos } = await cliente.query(`${SELECAO_AGENDAMENTO} WHERE a.id = $1`, [rows[0].id])
+    return formatarAgendamento(completos[0])
+  })
+}
+
+export async function listarAgendamentosDoCliente(telefone) {
+  const { rows } = await consultar(
+    `${SELECAO_AGENDAMENTO} WHERE c.telefone = $1 ORDER BY a.inicio DESC LIMIT 100`,
+    [telefone],
+  )
+  return rows.map(formatarAgendamento)
+}
+
+/** Cancelamento pelo cliente: exige o telefone dono do agendamento. */
+export async function cancelarAgendamentoDoCliente(id, telefone) {
+  const { rows } = await consultar(
+    `${SELECAO_AGENDAMENTO} WHERE a.id = $1 AND c.telefone = $2`,
+    [id, telefone],
+  )
+  const agendamento = rows[0]
+  if (!agendamento) throw naoEncontrado('Agendamento')
+  if (agendamento.status === 'cancelado') return formatarAgendamento(agendamento)
+  if (agendamento.status !== 'confirmado') {
+    throw conflito('Este agendamento não pode mais ser cancelado.')
+  }
+  if (new Date(agendamento.inicio).getTime() <= Date.now()) {
+    throw conflito('Este horário já passou e não pode ser cancelado.')
+  }
+  const { rows: atualizados } = await consultar(
+    `UPDATE agendamentos SET status = 'cancelado', atualizado_em = now()
+      WHERE id = $1 AND status = 'confirmado' RETURNING id`,
+    [id],
+  )
+  if (atualizados.length === 0) throw conflito('Este agendamento já foi alterado. Atualize a página.')
+  await consultar(
+    `INSERT INTO notificacoes (tipo, titulo, mensagem, agendamento_id)
+     VALUES ('cancelamento', 'Agendamento cancelado', $1, $2)`,
+    [`${agendamento.cliente_nome} cancelou ${agendamento.servico_nome}.`, id],
+  )
+  const { rows: completos } = await consultar(`${SELECAO_AGENDAMENTO} WHERE a.id = $1`, [id])
+  return formatarAgendamento(completos[0])
+}
+
+// ---------------------------------------------------------------------
+// Administração
+// ---------------------------------------------------------------------
+
+export async function listarAgendamentosAdmin({ data, status, barbeiroId, limite = 100, deslocamento = 0 }) {
+  const condicoes = []
+  const parametros = []
+  if (data) {
+    parametros.push(localParaUtc(data, '00:00'), new Date(localParaUtc(data, '00:00').getTime() + 24 * 60 * 60 * 1000))
+    condicoes.push(`a.inicio >= $${parametros.length - 1} AND a.inicio < $${parametros.length}`)
+  }
+  if (status) {
+    parametros.push(status)
+    condicoes.push(`a.status = $${parametros.length}`)
+  }
+  if (barbeiroId) {
+    parametros.push(barbeiroId)
+    condicoes.push(`a.barbeiro_id = $${parametros.length}`)
+  }
+  parametros.push(limite, deslocamento)
+  const { rows } = await consultar(
+    `${SELECAO_AGENDAMENTO}
+      ${condicoes.length ? `WHERE ${condicoes.join(' AND ')}` : ''}
+      ORDER BY a.inicio ASC
+      LIMIT $${parametros.length - 1} OFFSET $${parametros.length}`,
+    parametros,
+  )
+  return rows.map(formatarAgendamento)
+}
+
+export async function buscarAgendamentoAdmin(id) {
+  const { rows } = await consultar(`${SELECAO_AGENDAMENTO} WHERE a.id = $1`, [id])
+  if (!rows[0]) throw naoEncontrado('Agendamento')
+  return formatarAgendamento(rows[0])
+}
+
+const TRANSICOES = {
+  concluido: ['confirmado'],
+  cancelado: ['confirmado'],
+  faltou: ['confirmado'],
+  confirmado: ['cancelado'],
+}
+
+export async function alterarStatusAgendamento(id, novoStatus) {
+  const origens = TRANSICOES[novoStatus]
+  if (!origens) throw requisicaoInvalida('Status inválido.')
+  const { rows } = await consultar(
+    `UPDATE agendamentos SET status = $1, atualizado_em = now()
+      WHERE id = $2 AND status = ANY($3) RETURNING id`,
+    [novoStatus, id, origens],
+  )
+  if (rows.length === 0) {
+    const existente = await consultar('SELECT status FROM agendamentos WHERE id = $1', [id])
+    if (!existente.rows[0]) throw naoEncontrado('Agendamento')
+    throw conflito(`Não é possível mudar um agendamento ${existente.rows[0].status} para ${novoStatus}.`)
+  }
+  return buscarAgendamentoAdmin(id)
+}

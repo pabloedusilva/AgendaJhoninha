@@ -7,9 +7,11 @@ interface CancelConfirmModalProps {
   onCancel: () => void
   bookingTime: string
   bookingDate: string
+  carregando?: boolean
+  erro?: string | null
 }
 
-export default function CancelConfirmModal({ onConfirm, onCancel, bookingTime, bookingDate }: CancelConfirmModalProps) {
+export default function CancelConfirmModal({ onConfirm, onCancel, bookingTime, bookingDate, carregando = false, erro }: CancelConfirmModalProps) {
   const dateObj = new Date(bookingDate + 'T' + bookingTime)
   const formattedDate = dateObj.toLocaleDateString('pt-BR', { 
     weekday: 'long',
@@ -41,10 +43,15 @@ export default function CancelConfirmModal({ onConfirm, onCancel, bookingTime, b
             <div className="text-sm text-text/70 capitalize mt-1">{formattedDate}</div>
           </div>
 
+          {erro && (
+            <p className="text-sm text-red-400 text-center" role="alert">{erro}</p>
+          )}
+
           <div className="grid grid-cols-2 gap-3">
             <Button
               variant="outline"
               onClick={onCancel}
+              disabled={carregando}
               className="w-full"
             >
               Voltar
@@ -52,6 +59,8 @@ export default function CancelConfirmModal({ onConfirm, onCancel, bookingTime, b
             <Button
               variant="primary"
               onClick={onConfirm}
+              disabled={carregando}
+              loading={carregando}
               className="w-full bg-red-500 border-red-500 hover:bg-red-600 text-white"
             >
               Sim, cancelar

@@ -1,16 +1,18 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { useAuth } from '../hooks/useAuth'
 
 export default function Logout() {
   const navigate = useNavigate()
+  const { sair } = useAuth()
+  const jaSaiu = useRef(false)
 
   useEffect(() => {
-    document.title = 'Logout';
-    // TODO: Backend integration - Call logout API
-    localStorage.removeItem('barber_auth_demo')
-    localStorage.removeItem('barber_remember')
-    navigate('/login')
-  }, [navigate])
+    document.title = 'Logout'
+    if (jaSaiu.current) return
+    jaSaiu.current = true
+    sair().finally(() => navigate('/login', { replace: true }))
+  }, [navigate, sair])
 
   return (
     <div className="min-h-screen flex items-center justify-center">

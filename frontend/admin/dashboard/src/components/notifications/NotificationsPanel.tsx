@@ -9,12 +9,17 @@ type Props = {
 }
 
 export default function NotificationsPanel({ isOpen, onClose }: Props) {
-  const { notifications, count, clearAll, remove } = useNotifications()
+  const { notifications, count, isLoading, error, refresh, markRead, markAllRead } =
+    useNotifications()
 
   const drawerRef = useRef<HTMLDivElement>(null)
   const [startY, setStartY] = useState(0)
   const [currentY, setCurrentY] = useState(0)
   const [dragging, setDragging] = useState(false)
+
+  useEffect(() => {
+    if (isOpen) refresh()
+  }, [isOpen, refresh])
 
   useEffect(() => {
     if (!isOpen) return
@@ -110,8 +115,8 @@ export default function NotificationsPanel({ isOpen, onClose }: Props) {
 
             <div className="flex items-center gap-2">
               {count > 0 && (
-                <button type="button" className="btn btn-outline !px-3 !py-2 text-xs" onClick={clearAll}>
-                  Limpar tudo
+                <button type="button" className="btn btn-outline !px-3 !py-2 text-xs" onClick={markAllRead}>
+                  Marcar lidas
                 </button>
               )}
 
@@ -125,7 +130,17 @@ export default function NotificationsPanel({ isOpen, onClose }: Props) {
 
           <div className="drawer-content scrollbar-modern">
             <div className="drawer-inner">
-              {count === 0 ? (
+              {isLoading && notifications.length === 0 ? (
+                <p className="text-text-dim text-center py-10">Carregando notificações...</p>
+              ) : error && notifications.length === 0 ? (
+                <div className="card bg-surface/30 border-border/60 text-center py-10">
+                  <p className="text-text font-semibold">Erro ao carregar</p>
+                  <p className="text-sm text-text-dim mt-1">{error}</p>
+                  <button type="button" className="btn btn-outline mt-4" onClick={refresh}>
+                    Tentar novamente
+                  </button>
+                </div>
+              ) : notifications.length === 0 ? (
                 <div className="card bg-surface/30 border-border/60 text-center py-10">
                   <div className="w-14 h-14 rounded-2xl bg-gold/10 border border-gold/20 flex items-center justify-center mx-auto mb-4">
                     <svg className="w-7 h-7 text-gold" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -138,7 +153,7 @@ export default function NotificationsPanel({ isOpen, onClose }: Props) {
               ) : (
                 <div className="grid gap-3">
                   {notifications.map((n) => (
-                    <NotificationSwipeItem key={n.id} item={n} onRemove={remove} />
+                    <NotificationSwipeItem key={n.id} item={n} onRemove={markRead} />
                   ))}
                 </div>
               )}
@@ -171,8 +186,8 @@ export default function NotificationsPanel({ isOpen, onClose }: Props) {
 
               <div className="flex items-center gap-2">
                 {count > 0 && (
-                  <button type="button" className="btn btn-outline !px-3 !py-2 text-xs" onClick={clearAll}>
-                    Limpar tudo
+                  <button type="button" className="btn btn-outline !px-3 !py-2 text-xs" onClick={markAllRead}>
+                    Marcar lidas
                   </button>
                 )}
                 <button
@@ -189,7 +204,17 @@ export default function NotificationsPanel({ isOpen, onClose }: Props) {
             </div>
 
             <div className="px-4 py-4">
-              {count === 0 ? (
+              {isLoading && notifications.length === 0 ? (
+                <p className="text-text-dim text-center py-10">Carregando notificações...</p>
+              ) : error && notifications.length === 0 ? (
+                <div className="card bg-surface/30 border-border/60 text-center py-10">
+                  <p className="text-text font-semibold">Erro ao carregar</p>
+                  <p className="text-sm text-text-dim mt-1">{error}</p>
+                  <button type="button" className="btn btn-outline mt-4" onClick={refresh}>
+                    Tentar novamente
+                  </button>
+                </div>
+              ) : notifications.length === 0 ? (
                 <div className="card bg-surface/30 border-border/60 text-center py-10">
                   <div className="w-14 h-14 rounded-2xl bg-gold/10 border border-gold/20 flex items-center justify-center mx-auto mb-4">
                     <svg className="w-7 h-7 text-gold" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -203,7 +228,7 @@ export default function NotificationsPanel({ isOpen, onClose }: Props) {
                 <div className="max-h-[520px] overflow-y-auto scroll-container scrollbar-modern pr-1">
                   <div className="grid gap-3">
                     {notifications.map((n) => (
-                      <NotificationSwipeItem key={n.id} item={n} onRemove={remove} />
+                      <NotificationSwipeItem key={n.id} item={n} onRemove={markRead} />
                     ))}
                   </div>
                 </div>
