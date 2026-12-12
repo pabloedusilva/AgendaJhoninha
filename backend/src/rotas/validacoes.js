@@ -1,0 +1,107 @@
+/**
+ * Esquemas de validação de entrada (zod).
+ * Tudo que chega do cliente passa por aqui antes de tocar o banco.
+ */
+import { z } from 'zod'
+import { dataValida } from '../utilitarios/datas.js'
+
+export const uuid = z.string().uuid('Identificador inválido.')
+
+export const dataLocal = z
+  .string()
+  .refine(dataValida, 'Data inválida. Use o formato AAAA-MM-DD.')
+
+export const horaLocal = z
+  .string()
+  .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Hora inválida. Use o formato HH:MM.')
+
+export const telefone = z
+  .string()
+  .transform((valor) => valor.replace(/\D/g, ''))
+  .refine((valor) => valor.length === 10 || valor.length === 11, 'Telefone inválido. Informe DDD + número.')
+
+export const esquemaLogin = z.object({
+  usuario: z.string().trim().min(1, 'Informe o usuário.').max(60),
+  senha: z.string().min(1, 'Informe a senha.').max(200),
+})
+
+export const esquemaTrocarSenha = z.object({
+  senhaAtual: z.string().min(1).max(200),
+  novaSenha: z
+    .string()
+    .min(10, 'A nova senha deve ter pelo menos 10 caracteres.')
+    .max(200),
+})
+
+export const esquemaNovoAgendamento = z.object({
+  barbeiroId: uuid,
+  servicoId: uuid,
+  data: dataLocal,
+  hora: horaLocal,
+  clienteNome: z.string().trim().min(2, 'Informe o nome completo.').max(120),
+  clienteTelefone: telefone,
+  observacoes: z.string().trim().max(500).optional(),
+})
+
+export const esquemaCancelarCliente = z.object({ telefone })
+
+export const esquemaBarbeiro = z.object({
+  nome: z.string().trim().min(2).max(120),
+  especialidade: z.string().trim().max(80).optional(),
+  fotoUrl: z.string().url().max(500).optional(),
+  ordem: z.number().int().min(0).max(999).optional(),
+})
+
+export const esquemaAtualizarBarbeiro = esquemaBarbeiro.partial().extend({
+  ativo: z.boolean().optional(),
+})
+
+export const esquemaServico = z.object({
+  nome: z.string().trim().min(2).max(120),
+  descricao: z.string().trim().max(500).optional(),
+  precoCentavos: z.number().int().min(0).max(1_000_000),
+  duracaoMinutos: z.number().int().min(5).max(480),
+  imagemUrl: z.string().max(500).optional(),
+  ordem: z.number().int().min(0).max(999).optional(),
+})
+
+export const esquemaAtualizarServico = esquemaServico.partial().extend({
+  ativo: z.boolean().optional(),
+})
+
+export const esquemaFuncionamento = z.object({
+  periodos: z
+    .array(
+      z
+        .object({
+          diaSemana: z.number().int().min(0).max(6),
+          abre: horaLocal,
+          fecha: horaLocal,
+        })
+        .refine((periodo) => periodo.fecha > periodo.abre, 'O fechamento deve ser depois da abertura.'),
+    )
+    .max(21),
+})
+
+export const esquemaBloqueio = z
+  .object({
+    barbeiroId: uuid.optional(),
+    data: dataLocal,
+    horaInicio: horaLocal,
+    horaFim: horaLocal,
+    motivo: z.string().trim().max(200).optional(),
+  })
+  .refine((bloqueio) => bloqueio.horaFim > bloqueio.horaInicio, 'O fim do bloqueio deve ser depois do início.')
+
+export const esquemaPerfil = z.object({
+  nome: z.string().trim().min(2).max(120).optional(),
+  slogan: z.string().trim().max(160).optional(),
+  telefone: z.string().trim().max(30).optional(),
+  whatsapp: z.string().trim().max(30).optional(),
+  instagram: z.string().trim().max(120).optional(),
+  endereco: z.string().trim().max(250).optional(),
+})
+
+export const esquemaStatus = z.object({
+  status: z.enum(['confirmado', 'concluido', 'cancelado', 'faltou']),
+})
