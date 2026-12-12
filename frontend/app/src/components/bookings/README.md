@@ -8,7 +8,7 @@ Esta pasta contém todos os componentes relacionados à funcionalidade de agenda
 Exibe um card com as informações de um agendamento individual.
 
 **Props:**
-- `booking: Booking` - Dados do agendamento
+- `booking: Agendamento` - Dados do agendamento vindos da API
 - `onCancel: (id: string) => void` - Callback para cancelar o agendamento
 
 ### FilterTabs

@@ -4,19 +4,24 @@ import { Trash2, Bell, BellOff } from 'lucide-react'
 import { useNotification } from '../../contexts/NotificationContext'
 import { formatPhone } from '../../utils/format'
 import { useNavbarPreference, type NavbarStyle } from '../../hooks/useNavbarPreference'
-
-// TODO: Backend Integration
-// GET /api/settings/profile - Get barbershop profile
-// PUT /api/settings/profile - Update barbershop profile
+import {
+  atualizarPerfil,
+  mensagemDeErro,
+  obterPerfil,
+} from '../../lib/api'
 
 interface BarbershopProfile {
-  name: string
-  instagram: string
+  nome: string
+  slogan: string
+  telefone: string
   whatsapp: string
-  bookingLink: string
-  showInstagram: boolean
-  showWhatsapp: boolean
+  instagram: string
+  endereco: string
 }
+
+// Preferências apenas deste dispositivo (a API não tem esses campos):
+// exibição de Instagram/WhatsApp nos cards e notificações push do navegador.
+const CHAVE_EXIBICAO = 'barbershop_profile_display'
 
 function NavbarStyleSelector() {
   const { navbarStyle, setNavbarStyle } = useNavbarPreference()
@@ -193,14 +198,18 @@ function NavbarStyleSelector() {
 export default function Profile() {
   const { showSuccess, showError } = useNotification()
   const [profile, setProfile] = useState<BarbershopProfile>({
-    name: 'Jhoninha do Corte',
-    instagram: '@jhoninhadocorte',
-    whatsapp: '(00) 00000-0000',
-    // Link de agendamento de exemplo (futuro: será gerado pelo backend com ID único da barbearia)
-    bookingLink: 'https://app.example.com.br/#/barbearia/exemplo123',
-    showInstagram: true,
-    showWhatsapp: true
+    nome: '',
+    slogan: '',
+    telefone: '',
+    whatsapp: '',
+    instagram: '',
+    endereco: ''
   })
+  const [erro, setErro] = useState<string | null>(null)
+  const [showInstagram, setShowInstagram] = useState(true)
+  const [showWhatsapp, setShowWhatsapp] = useState(true)
+  // Link público de agendamento: a página do cliente fica na raiz do site.
+  const bookingLink = `${window.location.origin}/`
   const [isLoading, setIsLoading] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
   const [modalOpen, setModalOpen] = useState(false)
@@ -291,20 +300,21 @@ export default function Profile() {
     }
   }
 
-  const loadProfile = () => {
+  const loadProfile = async () => {
     setIsLoading(true)
+    setErro(null)
     try {
-      const profileRaw = localStorage.getItem('barbershop_profile')
-      if (profileRaw) {
-        const loaded = JSON.parse(profileRaw)
-        setProfile(loaded)
-        setTempProfile(loaded)
-      } else {
-        localStorage.setItem('barbershop_profile', JSON.stringify(profile))
-        setTempProfile(profile)
+      const carregado = await obterPerfil()
+      setProfile(carregado)
+      setTempProfile(carregado)
+      const exibicaoRaw = localStorage.getItem(CHAVE_EXIBICAO)
+      if (exibicaoRaw) {
+        const exibicao = JSON.parse(exibicaoRaw)
+        setShowInstagram(exibicao.showInstagram !== false)
+        setShowWhatsapp(exibicao.showWhatsapp !== false)
       }
     } catch (error) {
-      console.error('Error loading profile:', error)
+      setErro(mensagemDeErro(error, 'Não foi possível carregar o perfil.'))
     } finally {
       setIsLoading(false)
     }
@@ -347,11 +357,7 @@ export default function Profile() {
           // Permissão concedida
           setNotificationsEnabled(true)
           localStorage.setItem('notifications_enabled', 'true')
-          
-          // TODO: Backend Integration
-          // POST /api/settings/notifications/enable
-          // Registrar token de push notification no backend
-          
+
           // Mostra notificação de teste
           new Notification('Notificações Ativadas! 🔔', {
             body: 'Você receberá alertas sobre agendamentos e atualizações importantes.',
@@ -374,10 +380,6 @@ export default function Profile() {
         // DESATIVANDO notificações
         setNotificationsEnabled(false)
         localStorage.setItem('notifications_enabled', 'false')
-        
-        // TODO: Backend Integration
-        // POST /api/settings/notifications/disable
-        // Remover token de push notification do backend
       }
     } catch (error) {
       setNotificationsEnabled(false)
@@ -411,33 +413,40 @@ export default function Profile() {
     }
   }
 
-  const handleSave = () => {
+  const handleSave = async () => {
     setIsSaving(true)
     try {
-      localStorage.setItem('barbershop_profile', JSON.stringify(tempProfile))
-      setProfile(tempProfile)
-      setTimeout(() => {
-        setIsSaving(false)
-        setModalOpen(false)
-        showSuccess('Perfil atualizado!', 'As informações foram salvas com sucesso.')
-      }, 500)
+      const salvo = await atualizarPerfil({
+        ...tempProfile,
+        telefone: tempProfile.telefone.replace(/\D/g, ''),
+        whatsapp: tempProfile.whatsapp.replace(/\D/g, '')
+      })
+      setProfile(salvo)
+      setTempProfile(salvo)
+      setModalOpen(false)
+      showSuccess('Perfil atualizado!', 'As informações foram salvas com sucesso.')
     } catch (error) {
-      console.error('Error saving profile:', error)
+      showError('Erro ao salvar', mensagemDeErro(error))
+    } finally {
       setIsSaving(false)
-      showError('Erro ao salvar', 'Não foi possível salvar o perfil. Tente novamente.')
     }
   }
 
+  const salvarExibicao = (instagram: boolean, whatsapp: boolean) => {
+    localStorage.setItem(
+      CHAVE_EXIBICAO,
+      JSON.stringify({ showInstagram: instagram, showWhatsapp: whatsapp })
+    )
+  }
+
   const toggleInstagramVisibility = () => {
-    const updatedProfile = { ...profile, showInstagram: !profile.showInstagram }
-    setProfile(updatedProfile)
-    localStorage.setItem('barbershop_profile', JSON.stringify(updatedProfile))
+    setShowInstagram(!showInstagram)
+    salvarExibicao(!showInstagram, showWhatsapp)
   }
 
   const toggleWhatsappVisibility = () => {
-    const updatedProfile = { ...profile, showWhatsapp: !profile.showWhatsapp }
-    setProfile(updatedProfile)
-    localStorage.setItem('barbershop_profile', JSON.stringify(updatedProfile))
+    setShowWhatsapp(!showWhatsapp)
+    salvarExibicao(showInstagram, !showWhatsapp)
   }
 
   const openEditModal = () => {
@@ -452,6 +461,18 @@ export default function Profile() {
           <div className="w-12 h-12 border-4 border-gold border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
           <p className="text-text-dim">Carregando configurações...</p>
         </div>
+      </div>
+    )
+  }
+
+  if (erro) {
+    return (
+      <div className="card text-center py-12">
+        <p className="text-text font-semibold mb-2">Erro ao carregar configurações</p>
+        <p className="text-text-dim mb-6">{erro}</p>
+        <button onClick={loadProfile} className="btn btn-primary">
+          Tentar novamente
+        </button>
       </div>
     )
   }
@@ -479,25 +500,26 @@ export default function Profile() {
           {/* Name */}
           <div className="card flex-1 flex flex-col justify-center">
             <h3 className="text-lg font-semibold text-text mb-3">Nome da Barbearia</h3>
-            <p className="text-2xl font-bold text-gold">{profile.name}</p>
+            <p className="text-2xl font-bold text-gold">{profile.nome}</p>
+            {profile.slogan && <p className="text-text-dim mt-1">{profile.slogan}</p>}
           </div>
 
           {/* Instagram */}
-          <div className={`card flex-1 flex flex-col justify-center relative transition-all duration-300 ${!profile.showInstagram ? 'opacity-40 grayscale' : ''}`}>
+          <div className={`card flex-1 flex flex-col justify-center relative transition-all duration-300 ${!showInstagram ? 'opacity-40 grayscale' : ''}`}>
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-lg font-semibold text-text">Instagram</h3>
               <button
                 onClick={toggleInstagramVisibility}
                 className={`relative w-12 h-6 rounded-full transition-all duration-300 ${
-                  profile.showInstagram 
+                  showInstagram 
                     ? 'bg-gold' 
                     : 'bg-surface border border-border'
                 }`}
-                title={profile.showInstagram ? 'Ocultar na página de agendamento' : 'Exibir na página de agendamento'}
+                title={showInstagram ? 'Ocultar na página de agendamento' : 'Exibir na página de agendamento'}
               >
                 <div
                   className={`absolute top-0.5 w-5 h-5 bg-white rounded-full shadow-md transition-all duration-300 ${
-                    profile.showInstagram ? 'left-[26px]' : 'left-0.5'
+                    showInstagram ? 'left-[26px]' : 'left-0.5'
                   }`}
                 />
               </button>
@@ -511,21 +533,21 @@ export default function Profile() {
           </div>
 
           {/* WhatsApp */}
-          <div className={`card flex-1 flex flex-col justify-center relative transition-all duration-300 ${!profile.showWhatsapp ? 'opacity-40 grayscale' : ''}`}>
+          <div className={`card flex-1 flex flex-col justify-center relative transition-all duration-300 ${!showWhatsapp ? 'opacity-40 grayscale' : ''}`}>
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-lg font-semibold text-text">WhatsApp</h3>
               <button
                 onClick={toggleWhatsappVisibility}
                 className={`relative w-12 h-6 rounded-full transition-all duration-300 ${
-                  profile.showWhatsapp 
+                  showWhatsapp 
                     ? 'bg-gold' 
                     : 'bg-surface border border-border'
                 }`}
-                title={profile.showWhatsapp ? 'Ocultar na página de agendamento' : 'Exibir na página de agendamento'}
+                title={showWhatsapp ? 'Ocultar na página de agendamento' : 'Exibir na página de agendamento'}
               >
                 <div
                   className={`absolute top-0.5 w-5 h-5 bg-white rounded-full shadow-md transition-all duration-300 ${
-                    profile.showWhatsapp ? 'left-[26px]' : 'left-0.5'
+                    showWhatsapp ? 'left-[26px]' : 'left-0.5'
                   }`}
                 />
               </button>
@@ -536,6 +558,18 @@ export default function Profile() {
               </svg>
               <span className="text-text">{formatPhone(profile.whatsapp)}</span>
             </div>
+          </div>
+        </div>
+
+        {/* Telefone e Endereço */}
+        <div className="grid md:grid-cols-2 gap-6 mb-6">
+          <div className="card flex-1 flex flex-col justify-center">
+            <h3 className="text-lg font-semibold text-text mb-3">Telefone</h3>
+            <p className="text-text">{profile.telefone ? formatPhone(profile.telefone) : 'Não informado'}</p>
+          </div>
+          <div className="card flex-1 flex flex-col justify-center">
+            <h3 className="text-lg font-semibold text-text mb-3">Endereço</h3>
+            <p className="text-text">{profile.endereco || 'Não informado'}</p>
           </div>
         </div>
 
@@ -550,7 +584,7 @@ export default function Profile() {
               <svg className="w-5 h-5 text-gold shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
               </svg>
-              <span className="text-text font-mono text-xs sm:text-sm break-all flex-1">{profile.bookingLink}</span>
+              <span className="text-text font-mono text-xs sm:text-sm break-all flex-1">{bookingLink}</span>
             </div>
           </div>
 
@@ -558,7 +592,7 @@ export default function Profile() {
           <div className="grid md:grid-cols-2 gap-3">
             <button
               onClick={() => {
-                navigator.clipboard.writeText(profile.bookingLink)
+                navigator.clipboard.writeText(bookingLink)
                 setCopied(true)
                 setTimeout(() => setCopied(false), 2000)
               }}
@@ -582,7 +616,7 @@ export default function Profile() {
             </button>
             
             <button
-              onClick={() => window.open(profile.bookingLink, '_blank')}
+              onClick={() => window.open(bookingLink, '_blank')}
               className="flex items-center justify-center gap-2 px-5 py-3 bg-gradient-to-r from-gold to-yellow-600 hover:from-yellow-600 hover:to-gold rounded-full text-bg font-medium transition-all hover:-translate-y-0.5 hover:shadow-lg hover:shadow-gold/30"
             >
               <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -724,10 +758,43 @@ export default function Profile() {
                     <label className="block text-sm font-medium text-text mb-2">Nome da Barbearia</label>
                     <input
                       type="text"
-                      value={tempProfile.name}
-                      onChange={(e) => setTempProfile({ ...tempProfile, name: e.target.value })}
+                      value={tempProfile.nome}
+                      onChange={(e) => setTempProfile({ ...tempProfile, nome: e.target.value })}
                       className="w-full px-4 py-3 bg-surface border border-border rounded-xl text-text placeholder:text-muted focus:outline-none focus:border-gold transition-colors"
                       placeholder="Ex: Barbearia Elite"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-text mb-2">Slogan</label>
+                    <input
+                      type="text"
+                      value={tempProfile.slogan}
+                      onChange={(e) => setTempProfile({ ...tempProfile, slogan: e.target.value })}
+                      className="w-full px-4 py-3 bg-surface border border-border rounded-xl text-text placeholder:text-muted focus:outline-none focus:border-gold transition-colors"
+                      placeholder="Ex: Agende seu horário"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-text mb-2">Telefone</label>
+                    <input
+                      type="tel"
+                      value={formatPhone(tempProfile.telefone)}
+                      onChange={(e) => setTempProfile({ ...tempProfile, telefone: formatPhone(e.target.value) })}
+                      className="w-full px-4 py-3 bg-surface border border-border rounded-xl text-text placeholder:text-muted focus:outline-none focus:border-gold transition-colors"
+                      placeholder="(00) 00000-0000"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-text mb-2">Endereço</label>
+                    <input
+                      type="text"
+                      value={tempProfile.endereco}
+                      onChange={(e) => setTempProfile({ ...tempProfile, endereco: e.target.value })}
+                      className="w-full px-4 py-3 bg-surface border border-border rounded-xl text-text placeholder:text-muted focus:outline-none focus:border-gold transition-colors"
+                      placeholder="Ex: Rua das Flores, 123 - Centro"
                     />
                   </div>
 
@@ -746,7 +813,7 @@ export default function Profile() {
                     <label className="block text-sm font-medium text-text mb-2">WhatsApp</label>
                     <input
                       type="tel"
-                      value={tempProfile.whatsapp}
+                      value={formatPhone(tempProfile.whatsapp)}
                       onChange={(e) => setTempProfile({ ...tempProfile, whatsapp: formatPhone(e.target.value) })}
                       className="w-full px-4 py-3 bg-surface border border-border rounded-xl text-text placeholder:text-muted focus:outline-none focus:border-gold transition-colors"
                       placeholder="(00) 00000-0000"

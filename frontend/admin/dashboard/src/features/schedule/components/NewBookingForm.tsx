@@ -1,1 +1,0 @@
-// NewBookingForm component

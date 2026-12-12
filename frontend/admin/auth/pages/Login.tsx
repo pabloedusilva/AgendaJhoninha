@@ -1,10 +1,19 @@
 import { useEffect } from 'react'
+import { Navigate } from 'react-router-dom'
 import LoginForm from '../components/LoginForm'
+import { useAuth } from '../hooks/useAuth'
 
 export default function Login() {
+  const { administrador, carregando } = useAuth()
+
   useEffect(() => {
     document.title = 'Login';
   }, []);
+
+  // Sessão restaurada pelo cookie: não precisa passar pelo login.
+  if (!carregando && administrador) {
+    return <Navigate to="/dashboard" replace />
+  }
 
   return (
     <div className="min-h-full flex flex-col items-center justify-between p-4 sm:p-6">

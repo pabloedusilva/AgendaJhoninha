@@ -3,8 +3,8 @@
  * Utilities for image handling and fallbacks
  */
 
-// Default fallback image from public/assets/images/ui/
-export const DEFAULT_IMAGE = '/assets/images/ui/default.webp'
+// Imagem padrão exibida quando a foto do profissional/serviço falta ou falha ao carregar
+export const DEFAULT_IMAGE = '/assets/images/defaults/default.webp'
 
 /**
  * Handle image loading errors by setting a default fallback image
@@ -12,7 +12,7 @@ export const DEFAULT_IMAGE = '/assets/images/ui/default.webp'
  */
 export const handleImageError = (e: React.SyntheticEvent<HTMLImageElement>) => {
   const target = e.target as HTMLImageElement
-  if (target.src !== DEFAULT_IMAGE) {
+  if (!target.src.endsWith(DEFAULT_IMAGE)) {
     target.src = DEFAULT_IMAGE
   }
 }

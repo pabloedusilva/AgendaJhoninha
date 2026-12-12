@@ -1,4 +1,4 @@
-import { Outlet, NavLink, useNavigate } from 'react-router-dom'
+import { Outlet, NavLink } from 'react-router-dom'
 import { useState } from 'react'
 import { useOfflineDetection } from '@barber/hooks/useOfflineDetection'
 import NotificationsBell from '@barber/components/notifications/NotificationsBell'
@@ -6,10 +6,10 @@ import NotificationsPanel from '@barber/components/notifications/NotificationsPa
 import { useNotifications } from '@barber/features/notifications/hooks/useNotifications'
 import { useNavbarPreference } from '@barber/hooks/useNavbarPreference'
 import NavbarV2 from '@barber/components/layout/NavbarV2'
+import LogoutButton from '@auth/components/LogoutButton'
 
 export default function DashboardLayout() {
   const { navbarStyle } = useNavbarPreference()
-  const navigate = useNavigate()
   const [showNotifications, setShowNotifications] = useState(false)
 
   const { count: notificationsCount } = useNotifications()
@@ -17,13 +17,6 @@ export default function DashboardLayout() {
   // Detecta quando o usuário fica offline
   useOfflineDetection()
 
-  const handleLogout = () => {
-    // TODO: Backend integration - Call logout API
-    // DELETE /api/auth/session or POST /api/auth/logout
-    localStorage.removeItem('barber_auth_demo')
-    localStorage.removeItem('barber_remember')
-    navigate('/login')
-  }
 
   const navItems = [
     {
@@ -150,15 +143,12 @@ export default function DashboardLayout() {
 
           {/* Logout Button */}
           <div className="p-4 border-t border-border">
-            <button
-              onClick={handleLogout}
-              className="flex items-center gap-3 px-4 py-3 rounded-xl text-red-400 hover:bg-red-500/10 w-full transition-all"
-            >
+            <LogoutButton className="flex items-center gap-3 px-4 py-3 rounded-xl text-red-400 hover:bg-red-500/10 w-full transition-all">
               <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
               </svg>
               <span>Sair</span>
-            </button>
+            </LogoutButton>
           </div>
         </div>
       </aside>
@@ -188,15 +178,14 @@ export default function DashboardLayout() {
               />
               
               {/* Logout Button */}
-              <button
-                onClick={handleLogout}
+              <LogoutButton
                 className="flex items-center justify-center w-10 h-10 rounded-full hover:bg-red-500/10 text-red-400 hover:text-red-500 transition-all hover:scale-105"
                 title="Sair"
               >
                 <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
                 </svg>
-              </button>
+              </LogoutButton>
             </div>
           </div>
         </header>

@@ -1,63 +1,75 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { useNotification } from '../../contexts/NotificationContext'
 import { handleImageError } from '../../utils/imageHelpers'
+import {
+  atualizarBarbeiro,
+  criarBarbeiro,
+  desativarBarbeiro,
+  listarBarbeiros,
+  mensagemDeErro,
+  type BarbeiroApi,
+} from '../../lib/api'
 
-// TODO: Backend Integration
-// GET /api/staff - List all staff members
-// POST /api/staff - Create new staff member
-// PATCH /api/staff/:id - Update staff member
-// DELETE /api/staff/:id - Delete staff member
+const FOTO_PADRAO = '/assets/images/defaults/default.webp'
 
 interface Professional {
   id: string
   name: string
+  specialty: string
   image: string
+  active: boolean
+}
+
+function paraProfissionalUi(barbeiro: BarbeiroApi): Professional {
+  return {
+    id: barbeiro.id,
+    name: barbeiro.nome,
+    specialty: barbeiro.especialidade ?? '',
+    image: barbeiro.fotoUrl || FOTO_PADRAO,
+    active: barbeiro.ativo,
+  }
 }
 
 export default function Staff() {
   const { showSuccess, showError } = useNotification()
   const [professionals, setProfessionals] = useState<Professional[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  const [erro, setErro] = useState<string | null>(null)
   const [modalOpen, setModalOpen] = useState(false)
   const [editingProfessional, setEditingProfessional] = useState<Professional | null>(null)
   const [deleteProfessionalId, setDeleteProfessionalId] = useState<string | null>(null)
-  
-  // Form state
+  const [isSaving, setIsSaving] = useState(false)
+  const [isDeleting, setIsDeleting] = useState(false)
+
+  // Form state (a foto é uma URL: a API não recebe upload de arquivo)
   const [formData, setFormData] = useState({
     name: '',
-    imageFile: null as File | null,
-    imagePreview: '/assets/images/defaults/default.webp'
+    specialty: '',
+    imageUrl: '',
+    active: true
   })
 
-  useEffect(() => {
-    document.title = 'Agenda Jhoninha | Profissionais';
-    loadProfessionals()
-  }, [])
-
-  const loadProfessionals = () => {
+  const loadProfessionals = useCallback(async () => {
     setIsLoading(true)
+    setErro(null)
     try {
-      const professionalsRaw = localStorage.getItem('barbershop_staff')
-      const loadedProfessionals: Professional[] = professionalsRaw ? JSON.parse(professionalsRaw) : [
-        { id: '1', name: 'Pablo Silva', image: '/assets/images/defaults/default.webp' }
-      ]
-      setProfessionals(loadedProfessionals)
-      localStorage.setItem('barbershop_staff', JSON.stringify(loadedProfessionals))
+      setProfessionals((await listarBarbeiros()).map(paraProfissionalUi))
     } catch (error) {
-      console.error('Error loading staff:', error)
+      setErro(mensagemDeErro(error, 'Não foi possível carregar os profissionais.'))
     } finally {
       setIsLoading(false)
     }
-  }
+  }, [])
+
+  useEffect(() => {
+    document.title = 'Agenda Jhoninha | Profissionais'
+    loadProfessionals()
+  }, [loadProfessionals])
 
   const openAddModal = () => {
     setEditingProfessional(null)
-    setFormData({
-      name: '',
-      imageFile: null,
-      imagePreview: '/assets/images/defaults/default.webp'
-    })
+    setFormData({ name: '', specialty: '', imageUrl: '', active: true })
     setModalOpen(true)
   }
 
@@ -65,87 +77,57 @@ export default function Staff() {
     setEditingProfessional(professional)
     setFormData({
       name: professional.name,
-      imageFile: null,
-      imagePreview: professional.image
+      specialty: professional.specialty,
+      imageUrl: professional.image === FOTO_PADRAO ? '' : professional.image,
+      active: professional.active
     })
     setModalOpen(true)
   }
 
-  const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (file) {
-      const blobUrl = URL.createObjectURL(file)
-      setFormData({
-        ...formData,
-        imageFile: file,
-        imagePreview: blobUrl
-      })
-    }
-  }
-
-  // Cleanup blob URL when modal closes
-  useEffect(() => {
-    if (!modalOpen && formData.imagePreview.startsWith('blob:')) {
-      URL.revokeObjectURL(formData.imagePreview)
-    }
-  }, [modalOpen])
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    
+    const dados = {
+      nome: formData.name.trim(),
+      especialidade: formData.specialty.trim() || undefined,
+      fotoUrl: formData.imageUrl.trim() || undefined,
+      ativo: formData.active
+    }
+    setIsSaving(true)
     try {
-      // Convert blob URL to base64 for localStorage persistence
-      let finalImageUrl = formData.imagePreview
-      if (formData.imageFile) {
-        try {
-          const reader = new FileReader()
-          const base64Promise = new Promise<string>((resolve) => {
-            reader.onloadend = () => resolve(reader.result as string)
-            reader.readAsDataURL(formData.imageFile!)
-          })
-          finalImageUrl = await base64Promise
-        } catch (error) {
-          console.error('Error converting image:', error)
-          showError('Erro na imagem', 'Não foi possível processar a imagem.')
-          return
-        }
-      }
-
-      // TODO: In real implementation, upload image to server first
-      const professionalData: Professional = {
-        id: editingProfessional?.id || `prof_${Date.now()}`,
-        name: formData.name,
-        image: finalImageUrl // base64 data URL or existing URL
-      }
-
-      let updated: Professional[]
       if (editingProfessional) {
-        updated = professionals.map(p => p.id === editingProfessional.id ? professionalData : p)
+        const atualizado = paraProfissionalUi(
+          await atualizarBarbeiro(editingProfessional.id, dados),
+        )
+        setProfessionals((prev) =>
+          prev.map((prof) => (prof.id === atualizado.id ? atualizado : prof)),
+        )
         showSuccess('Profissional atualizado!', 'As alterações foram salvas com sucesso.')
       } else {
-        updated = [...professionals, professionalData]
+        const criado = paraProfissionalUi(await criarBarbeiro(dados))
+        setProfessionals((prev) => [...prev, criado])
         showSuccess('Profissional adicionado!', 'Novo profissional cadastrado com sucesso.')
       }
-
-      setProfessionals(updated)
-      localStorage.setItem('barbershop_staff', JSON.stringify(updated))
       setModalOpen(false)
     } catch (error) {
-      console.error('Error saving professional:', error)
-      showError('Erro ao salvar', 'Não foi possível salvar o profissional. Tente novamente.')
+      showError('Erro ao salvar', mensagemDeErro(error))
+    } finally {
+      setIsSaving(false)
     }
   }
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
+    setIsDeleting(true)
     try {
-      const updated = professionals.filter(p => p.id !== id)
-      setProfessionals(updated)
-      localStorage.setItem('barbershop_staff', JSON.stringify(updated))
+      const desativado = paraProfissionalUi(await desativarBarbeiro(id))
+      setProfessionals((prev) =>
+        prev.map((prof) => (prof.id === id ? desativado : prof)),
+      )
       setDeleteProfessionalId(null)
-      showSuccess('Profissional excluído!', 'O profissional foi removido com sucesso.')
+      showSuccess('Profissional desativado!', 'Ele não aparece mais para agendamento.')
     } catch (error) {
-      console.error('Error deleting professional:', error)
-      showError('Erro ao excluir', 'Não foi possível excluir o profissional. Tente novamente.')
+      showError('Erro ao desativar', mensagemDeErro(error))
+    } finally {
+      setIsDeleting(false)
     }
   }
 
@@ -177,7 +159,15 @@ export default function Staff() {
       </div>
 
       {/* Professionals Grid */}
-      {professionals.length === 0 ? (
+      {erro ? (
+        <div className="card text-center py-12">
+          <p className="text-text font-semibold mb-2">Erro ao carregar profissionais</p>
+          <p className="text-text-dim mb-6">{erro}</p>
+          <button onClick={loadProfessionals} className="btn btn-primary">
+            Tentar novamente
+          </button>
+        </div>
+      ) : professionals.length === 0 ? (
         <div className="card text-center py-12">
           <div className="w-16 h-16 rounded-full bg-surface border border-border flex items-center justify-center mx-auto mb-4">
             <svg className="w-8 h-8 text-text-dim" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -189,7 +179,7 @@ export default function Staff() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 animate-fade-in-delayed">
           {professionals.map((professional) => (
-            <div key={professional.id} className="card card-hover text-center">
+            <div key={professional.id} className={`card card-hover text-center ${professional.active ? '' : 'opacity-60 grayscale'}`}>
               <div className="w-32 h-32 mx-auto mb-4 rounded-full overflow-hidden bg-surface border-4 border-gold/20">
                 <img
                   src={professional.image}
@@ -198,7 +188,15 @@ export default function Staff() {
                   onError={handleImageError}
                 />
               </div>
-              <h3 className="text-xl font-semibold text-text mb-4">{professional.name}</h3>
+              <h3 className="text-xl font-semibold text-text mb-1">{professional.name}</h3>
+              {professional.specialty && (
+                <p className="text-sm text-text-dim mb-2">{professional.specialty}</p>
+              )}
+              {!professional.active && (
+                <span className="inline-block px-2.5 py-1 rounded-full text-xs font-medium border bg-red-400/15 border-red-400/30 text-red-400 mb-2">
+                  Inativo
+                </span>
+              )}
               <div className="flex gap-2 pt-4 border-t border-border">
                 <button
                   onClick={() => openEditModal(professional)}
@@ -249,32 +247,18 @@ export default function Staff() {
             {/* Form */}
             <form onSubmit={handleSubmit} className="grid gap-6">
               <div className="card">
-                {/* Image Upload Section */}
+                {/* Foto (URL) */}
                 <div className="flex flex-col items-center mb-6">
                   <div className="w-40 h-40 mb-4 rounded-full overflow-hidden bg-surface border-4 border-gold/20">
                     <img
-                      src={formData.imagePreview}
+                      src={formData.imageUrl || FOTO_PADRAO}
                       alt="Preview"
                       className="w-full h-full object-cover"
                       onError={handleImageError}
                     />
                   </div>
-                  
-                  {/* Upload Button */}
-                  <label className="btn btn-primary cursor-pointer">
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                    </svg>
-                    Escolher Imagem
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handleImageChange}
-                      className="hidden"
-                    />
-                  </label>
                   <p className="text-xs text-text-dim mt-2 text-center">
-                    Faça upload de uma imagem do profissional
+                    Cole o endereço (URL) de uma foto do profissional
                   </p>
                 </div>
 
@@ -291,6 +275,35 @@ export default function Staff() {
                       required
                     />
                   </div>
+                  <div>
+                    <label className="block text-sm font-medium text-text mb-2">Especialidade (opcional)</label>
+                    <input
+                      type="text"
+                      value={formData.specialty}
+                      onChange={(e) => setFormData({ ...formData, specialty: e.target.value })}
+                      className="w-full px-4 py-3 bg-surface border border-border rounded-xl text-text placeholder:text-muted focus:outline-none focus:border-gold transition-colors"
+                      placeholder="Ex: Degradê e barba"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-text mb-2">URL da Foto (opcional)</label>
+                    <input
+                      type="url"
+                      value={formData.imageUrl}
+                      onChange={(e) => setFormData({ ...formData, imageUrl: e.target.value })}
+                      className="w-full px-4 py-3 bg-surface border border-border rounded-xl text-text placeholder:text-muted focus:outline-none focus:border-gold transition-colors"
+                      placeholder="https://..."
+                    />
+                  </div>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="w-5 h-5 rounded border-border bg-surface text-gold focus:ring-2 focus:ring-gold/60"
+                      checked={formData.active}
+                      onChange={(e) => setFormData({ ...formData, active: e.target.checked })}
+                    />
+                    <span className="text-sm text-text">Profissional ativo</span>
+                  </label>
                 </div>
               </div>
 
@@ -300,11 +313,16 @@ export default function Staff() {
                   type="button"
                   onClick={() => setModalOpen(false)}
                   className="btn btn-outline flex-1"
+                  disabled={isSaving}
                 >
                   Cancelar
                 </button>
-                <button type="submit" className="btn btn-primary flex-1">
-                  {editingProfessional ? 'Salvar Alterações' : 'Adicionar Profissional'}
+                <button type="submit" className="btn btn-primary flex-1" disabled={isSaving}>
+                  {isSaving
+                    ? 'Salvando...'
+                    : editingProfessional
+                      ? 'Salvar Alterações'
+                      : 'Adicionar Profissional'}
                 </button>
               </div>
             </form>
@@ -319,22 +337,24 @@ export default function Staff() {
         createPortal(
           <div className="modal-overlay" onClick={() => setDeleteProfessionalId(null)}>
             <div className="modal-content p-6 w-full max-w-md" onClick={(e) => e.stopPropagation()}>
-            <h3 className="text-xl font-semibold text-text mb-4">Excluir Profissional</h3>
+            <h3 className="text-xl font-semibold text-text mb-4">Desativar Profissional</h3>
             <p className="text-text-dim mb-6">
-              Tem certeza que deseja excluir este profissional? Esta ação não pode ser desfeita.
+              Tem certeza que deseja desativar este profissional? Ele deixará de aparecer para agendamento, mas pode ser reativado depois.
             </p>
             <div className="flex gap-3">
               <button
                 onClick={() => setDeleteProfessionalId(null)}
                 className="btn btn-outline flex-1"
+                disabled={isDeleting}
               >
                 Cancelar
               </button>
               <button
                 onClick={() => handleDelete(deleteProfessionalId)}
                 className="btn btn-danger flex-1"
+                disabled={isDeleting}
               >
-                Excluir
+                {isDeleting ? 'Desativando...' : 'Desativar'}
               </button>
             </div>
             </div>

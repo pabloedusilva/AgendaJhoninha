@@ -1,0 +1,582 @@
+/**
+ * Camada de API do painel administrativo.
+ *
+ * - Base vem de VITE_API_URL (ex.: http://localhost:3000). Sem a variável,
+ *   as chamadas são relativas à origem atual.
+ * - O access token vive SOMENTE em memória (variável deste módulo);
+ *   nunca é gravado em localStorage/sessionStorage.
+ * - O refresh token é um cookie httpOnly do backend, por isso toda
+ *   chamada usa credentials: 'include'.
+ * - Em 401 numa chamada autenticada, tenta renovar a sessão uma única
+ *   vez (POST /autenticacao/renovar) e repete a chamada original.
+ * - Erros do backend têm o formato { erro: { codigo, mensagem } } e são
+ *   expostos como ErroApi com a mensagem pronta para exibição.
+ */
+import type { Booking } from '../types/bookings'
+
+const BASE_API = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '')
+
+// ---------------------------------------------------------------------------
+// Tipos da API (mesmos nomes de campos que o backend devolve)
+// ---------------------------------------------------------------------------
+
+export interface Administrador {
+  id: string
+  nome?: string
+  usuario: string
+  papel: string
+}
+
+export interface Sessao {
+  accessToken: string
+  administrador: Administrador
+}
+
+export type StatusAgendamentoApi = 'confirmado' | 'concluido' | 'cancelado' | 'faltou'
+
+export interface AgendamentoApi {
+  id: string
+  barbeiroId: string
+  barbeiroNome: string
+  servicoId: string
+  servicoNome: string
+  clienteNome: string
+  clienteTelefone: string
+  data: string // AAAA-MM-DD
+  hora: string // HH:MM
+  inicio: string
+  fim: string
+  precoCentavos: number
+  preco: number
+  status: StatusAgendamentoApi
+  observacoes?: string
+  criadoEm: string
+}
+
+export interface NovoAgendamento {
+  barbeiroId: string
+  servicoId: string
+  data: string
+  hora: string
+  clienteNome: string
+  clienteTelefone: string
+  observacoes?: string
+}
+
+export interface FiltrosAgendamentos {
+  data?: string
+  status?: StatusAgendamentoApi
+  barbeiroId?: string
+  limite?: number
+  deslocamento?: number
+}
+
+export interface BarbeiroApi {
+  id: string
+  nome: string
+  especialidade?: string
+  fotoUrl?: string
+  ativo: boolean
+}
+
+export interface DadosBarbeiro {
+  nome: string
+  especialidade?: string
+  fotoUrl?: string
+  ordem?: number
+  ativo?: boolean
+}
+
+export interface ServicoApi {
+  id: string
+  nome: string
+  descricao?: string
+  precoCentavos: number
+  preco: number
+  duracaoMinutos: number
+  imagemUrl?: string
+  ativo: boolean
+}
+
+export interface DadosServico {
+  nome: string
+  descricao?: string
+  precoCentavos: number
+  duracaoMinutos: number
+  imagemUrl?: string
+  ordem?: number
+  ativo?: boolean
+}
+
+export interface PeriodoFuncionamento {
+  diaSemana: number // 0 = domingo ... 6 = sábado
+  abre: string // HH:MM
+  fecha: string // HH:MM
+}
+
+export interface BloqueioApi {
+  id: string
+  barbeiroId?: string
+  barbeiroNome?: string
+  inicio: string
+  fim: string
+  data: string
+  horaInicio: string
+  horaFim: string
+  motivo?: string
+}
+
+export interface NovoBloqueio {
+  barbeiroId?: string
+  data: string
+  horaInicio: string
+  horaFim: string
+  motivo?: string
+}
+
+export interface PerfilApi {
+  nome: string
+  slogan: string
+  telefone: string
+  whatsapp: string
+  instagram: string
+  endereco: string
+}
+
+export interface NotificacaoApi {
+  id: string
+  tipo: string
+  titulo: string
+  mensagem: string
+  agendamentoId?: string
+  lida: boolean
+  criadoEm: string
+}
+
+export interface EstatisticasApi {
+  hojeConfirmados: number
+  hojeConcluidos: number
+  mesConcluidos: number
+  mesReceitaCentavos: number
+  proximos: number
+}
+
+// ---------------------------------------------------------------------------
+// Erro tipado
+// ---------------------------------------------------------------------------
+
+export class ErroApi extends Error {
+  readonly status: number
+  readonly codigo: string
+
+  constructor(status: number, codigo: string, mensagem: string) {
+    super(mensagem)
+    this.name = 'ErroApi'
+    this.status = status
+    this.codigo = codigo
+  }
+}
+
+/** Mensagem amigável de qualquer erro (da API ou inesperado). */
+export function mensagemDeErro(erro: unknown, padrao = 'Algo deu errado. Tente novamente.'): string {
+  if (erro instanceof ErroApi) return erro.message
+  if (erro instanceof Error && erro.message) return erro.message
+  return padrao
+}
+
+// ---------------------------------------------------------------------------
+// Access token em memória + aviso de sessão expirada
+// ---------------------------------------------------------------------------
+
+let accessToken: string | null = null
+const ouvintesSessaoExpirada = new Set<() => void>()
+
+export function definirAccessToken(token: string | null): void {
+  accessToken = token
+}
+
+export function obterAccessToken(): string | null {
+  return accessToken
+}
+
+/** Registra um ouvinte chamado quando a sessão não pode mais ser renovada. */
+export function aoExpirarSessao(ouvinte: () => void): () => void {
+  ouvintesSessaoExpirada.add(ouvinte)
+  return () => ouvintesSessaoExpirada.delete(ouvinte)
+}
+
+function notificarSessaoExpirada(): void {
+  accessToken = null
+  ouvintesSessaoExpirada.forEach((ouvinte) => ouvinte())
+}
+
+// ---------------------------------------------------------------------------
+// Núcleo HTTP
+// ---------------------------------------------------------------------------
+
+interface OpcoesRequisicao {
+  metodo?: string
+  corpo?: unknown
+  /** Envia o Bearer token (padrão: true). Login/renovar/logout não enviam. */
+  autenticado?: boolean
+  /** Permite a tentativa única de renovação em 401 (padrão: true). */
+  tentarRenovar?: boolean
+}
+
+async function executar<T>(caminho: string, opcoes: OpcoesRequisicao): Promise<T> {
+  const cabecalhos: Record<string, string> = {}
+  if (opcoes.corpo !== undefined) cabecalhos['Content-Type'] = 'application/json'
+  if (opcoes.autenticado !== false && accessToken) {
+    cabecalhos.Authorization = `Bearer ${accessToken}`
+  }
+
+  let resposta: Response
+  try {
+    resposta = await fetch(`${BASE_API}${caminho}`, {
+      method: opcoes.metodo ?? 'GET',
+      headers: cabecalhos,
+      credentials: 'include',
+      body: opcoes.corpo !== undefined ? JSON.stringify(opcoes.corpo) : undefined,
+    })
+  } catch {
+    throw new ErroApi(
+      0,
+      'rede',
+      'Não foi possível conectar ao servidor. Verifique sua conexão e tente novamente.',
+    )
+  }
+
+  if (resposta.status === 204) return undefined as T
+
+  const dados: unknown = await resposta.json().catch(() => null)
+
+  if (!resposta.ok) {
+    const erro = (dados as { erro?: { codigo?: string; mensagem?: string } } | null)?.erro
+    throw new ErroApi(
+      resposta.status,
+      erro?.codigo ?? 'erro_desconhecido',
+      erro?.mensagem ?? 'Algo deu errado no servidor. Tente novamente.',
+    )
+  }
+
+  return dados as T
+}
+
+async function requisicao<T>(caminho: string, opcoes: OpcoesRequisicao = {}): Promise<T> {
+  try {
+    return await executar<T>(caminho, opcoes)
+  } catch (erro) {
+    const podeRenovar =
+      erro instanceof ErroApi &&
+      erro.status === 401 &&
+      opcoes.autenticado !== false &&
+      opcoes.tentarRenovar !== false
+    if (!podeRenovar) throw erro
+
+    // Uma única tentativa de renovação via cookie httpOnly; depois repete.
+    try {
+      await renovarSessao()
+    } catch {
+      notificarSessaoExpirada()
+      throw erro
+    }
+    return executar<T>(caminho, { ...opcoes, tentarRenovar: false })
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Autenticação
+// ---------------------------------------------------------------------------
+
+let renovacaoEmAndamento: Promise<Sessao> | null = null
+
+export async function entrar(usuario: string, senha: string): Promise<Sessao> {
+  const sessao = await executar<Sessao>('/api/admin/autenticacao/login', {
+    metodo: 'POST',
+    corpo: { usuario, senha },
+    autenticado: false,
+  })
+  accessToken = sessao.accessToken
+  return sessao
+}
+
+/** Renova a sessão pelo cookie de refresh. Chamadas simultâneas compartilham a mesma requisição. */
+export function renovarSessao(): Promise<Sessao> {
+  if (!renovacaoEmAndamento) {
+    renovacaoEmAndamento = executar<Sessao>('/api/admin/autenticacao/renovar', {
+      metodo: 'POST',
+      autenticado: false,
+    })
+      .then((sessao) => {
+        accessToken = sessao.accessToken
+        return sessao
+      })
+      .finally(() => {
+        renovacaoEmAndamento = null
+      })
+  }
+  return renovacaoEmAndamento
+}
+
+export async function sairDaApi(): Promise<void> {
+  try {
+    await executar<void>('/api/admin/autenticacao/logout', {
+      metodo: 'POST',
+      autenticado: false,
+    })
+  } finally {
+    accessToken = null
+  }
+}
+
+export async function obterAdministradorAtual(): Promise<Administrador> {
+  const { administrador } = await requisicao<{ administrador: Administrador }>(
+    '/api/admin/autenticacao/eu',
+  )
+  return administrador
+}
+
+/** Troca a senha; o backend encerra todas as sessões, então é preciso entrar de novo. */
+export async function trocarSenha(senhaAtual: string, novaSenha: string): Promise<void> {
+  await requisicao<void>('/api/admin/autenticacao/senha', {
+    metodo: 'PUT',
+    corpo: { senhaAtual, novaSenha },
+  })
+  accessToken = null
+}
+
+// ---------------------------------------------------------------------------
+// Agendamentos
+// ---------------------------------------------------------------------------
+
+export async function listarAgendamentos(
+  filtros: FiltrosAgendamentos = {},
+): Promise<AgendamentoApi[]> {
+  const parametros = new URLSearchParams()
+  if (filtros.data) parametros.set('data', filtros.data)
+  if (filtros.status) parametros.set('status', filtros.status)
+  if (filtros.barbeiroId) parametros.set('barbeiroId', filtros.barbeiroId)
+  if (filtros.limite !== undefined) parametros.set('limite', String(filtros.limite))
+  if (filtros.deslocamento !== undefined) {
+    parametros.set('deslocamento', String(filtros.deslocamento))
+  }
+  const consulta = parametros.toString()
+  const { agendamentos } = await requisicao<{ agendamentos: AgendamentoApi[] }>(
+    `/api/admin/agendamentos${consulta ? `?${consulta}` : ''}`,
+  )
+  return agendamentos
+}
+
+/** Busca todos os agendamentos (paginando de 500 em 500), para o histórico. */
+export async function listarTodosAgendamentos(): Promise<AgendamentoApi[]> {
+  const todos: AgendamentoApi[] = []
+  const limite = 500
+  for (let deslocamento = 0; ; deslocamento += limite) {
+    const pagina = await listarAgendamentos({ limite, deslocamento })
+    todos.push(...pagina)
+    if (pagina.length < limite) return todos
+  }
+}
+
+export async function criarAgendamento(dados: NovoAgendamento): Promise<AgendamentoApi> {
+  const { agendamento } = await requisicao<{ agendamento: AgendamentoApi }>(
+    '/api/admin/agendamentos',
+    { metodo: 'POST', corpo: dados },
+  )
+  return agendamento
+}
+
+export async function obterAgendamento(id: string): Promise<AgendamentoApi> {
+  const { agendamento } = await requisicao<{ agendamento: AgendamentoApi }>(
+    `/api/admin/agendamentos/${id}`,
+  )
+  return agendamento
+}
+
+export async function alterarStatusAgendamento(
+  id: string,
+  status: StatusAgendamentoApi,
+): Promise<AgendamentoApi> {
+  const { agendamento } = await requisicao<{ agendamento: AgendamentoApi }>(
+    `/api/admin/agendamentos/${id}/status`,
+    { metodo: 'PATCH', corpo: { status } },
+  )
+  return agendamento
+}
+
+// ---------------------------------------------------------------------------
+// Barbeiros e serviços
+// ---------------------------------------------------------------------------
+
+export async function listarBarbeiros(): Promise<BarbeiroApi[]> {
+  const { barbeiros } = await requisicao<{ barbeiros: BarbeiroApi[] }>('/api/admin/barbeiros')
+  return barbeiros
+}
+
+export async function criarBarbeiro(dados: DadosBarbeiro): Promise<BarbeiroApi> {
+  const { barbeiro } = await requisicao<{ barbeiro: BarbeiroApi }>('/api/admin/barbeiros', {
+    metodo: 'POST',
+    corpo: dados,
+  })
+  return barbeiro
+}
+
+export async function atualizarBarbeiro(
+  id: string,
+  dados: Partial<DadosBarbeiro>,
+): Promise<BarbeiroApi> {
+  const { barbeiro } = await requisicao<{ barbeiro: BarbeiroApi }>(`/api/admin/barbeiros/${id}`, {
+    metodo: 'PATCH',
+    corpo: dados,
+  })
+  return barbeiro
+}
+
+/** DELETE no backend apenas desativa o barbeiro. */
+export async function desativarBarbeiro(id: string): Promise<BarbeiroApi> {
+  const { barbeiro } = await requisicao<{ barbeiro: BarbeiroApi }>(`/api/admin/barbeiros/${id}`, {
+    metodo: 'DELETE',
+  })
+  return barbeiro
+}
+
+export async function listarServicos(): Promise<ServicoApi[]> {
+  const { servicos } = await requisicao<{ servicos: ServicoApi[] }>('/api/admin/servicos')
+  return servicos
+}
+
+export async function criarServico(dados: DadosServico): Promise<ServicoApi> {
+  const { servico } = await requisicao<{ servico: ServicoApi }>('/api/admin/servicos', {
+    metodo: 'POST',
+    corpo: dados,
+  })
+  return servico
+}
+
+export async function atualizarServico(
+  id: string,
+  dados: Partial<DadosServico>,
+): Promise<ServicoApi> {
+  const { servico } = await requisicao<{ servico: ServicoApi }>(`/api/admin/servicos/${id}`, {
+    metodo: 'PATCH',
+    corpo: dados,
+  })
+  return servico
+}
+
+/** DELETE no backend apenas desativa o serviço. */
+export async function desativarServico(id: string): Promise<ServicoApi> {
+  const { servico } = await requisicao<{ servico: ServicoApi }>(`/api/admin/servicos/${id}`, {
+    metodo: 'DELETE',
+  })
+  return servico
+}
+
+// ---------------------------------------------------------------------------
+// Funcionamento, bloqueios, perfil, notificações e estatísticas
+// ---------------------------------------------------------------------------
+
+export async function obterFuncionamento(
+  barbeiroId: string,
+): Promise<PeriodoFuncionamento[]> {
+  const { periodos } = await requisicao<{ periodos: PeriodoFuncionamento[] }>(
+    `/api/admin/barbeiros/${barbeiroId}/funcionamento`,
+  )
+  return periodos
+}
+
+/** Substitui todos os períodos de funcionamento do barbeiro. */
+export async function definirFuncionamento(
+  barbeiroId: string,
+  periodos: PeriodoFuncionamento[],
+): Promise<PeriodoFuncionamento[]> {
+  const resposta = await requisicao<{ periodos: PeriodoFuncionamento[] }>(
+    `/api/admin/barbeiros/${barbeiroId}/funcionamento`,
+    { metodo: 'PUT', corpo: { periodos } },
+  )
+  return resposta.periodos
+}
+
+export async function listarBloqueios(): Promise<BloqueioApi[]> {
+  const { bloqueios } = await requisicao<{ bloqueios: BloqueioApi[] }>('/api/admin/bloqueios')
+  return bloqueios
+}
+
+export async function criarBloqueio(dados: NovoBloqueio): Promise<BloqueioApi> {
+  const { bloqueio } = await requisicao<{ bloqueio: BloqueioApi }>('/api/admin/bloqueios', {
+    metodo: 'POST',
+    corpo: dados,
+  })
+  return bloqueio
+}
+
+export async function removerBloqueio(id: string): Promise<void> {
+  await requisicao<void>(`/api/admin/bloqueios/${id}`, { metodo: 'DELETE' })
+}
+
+export async function obterPerfil(): Promise<PerfilApi> {
+  const { perfil } = await requisicao<{ perfil: PerfilApi }>('/api/admin/perfil')
+  return perfil
+}
+
+export async function atualizarPerfil(perfil: PerfilApi): Promise<PerfilApi> {
+  const resposta = await requisicao<{ perfil: PerfilApi }>('/api/admin/perfil', {
+    metodo: 'PUT',
+    corpo: perfil,
+  })
+  return resposta.perfil
+}
+
+export async function listarNotificacoes(): Promise<NotificacaoApi[]> {
+  const { notificacoes } = await requisicao<{ notificacoes: NotificacaoApi[] }>(
+    '/api/admin/notificacoes',
+  )
+  return notificacoes
+}
+
+export async function marcarNotificacaoLida(id: string): Promise<void> {
+  await requisicao<void>(`/api/admin/notificacoes/${id}/lida`, { metodo: 'PATCH' })
+}
+
+export async function obterEstatisticas(): Promise<EstatisticasApi> {
+  const { estatisticas } = await requisicao<{ estatisticas: EstatisticasApi }>(
+    '/api/admin/estatisticas',
+  )
+  return estatisticas
+}
+
+// ---------------------------------------------------------------------------
+// Conversão para o formato usado pelas telas existentes
+// ---------------------------------------------------------------------------
+
+const STATUS_PARA_UI: Record<StatusAgendamentoApi, Booking['status']> = {
+  confirmado: 'scheduled',
+  concluido: 'completed',
+  cancelado: 'cancelled',
+  faltou: 'no_show',
+}
+
+export function paraBookingUi(agendamento: AgendamentoApi): Booking {
+  return {
+    id: agendamento.id,
+    clientName: agendamento.clienteNome,
+    clientPhone: agendamento.clienteTelefone,
+    professionalId: agendamento.barbeiroId,
+    professionalName: agendamento.barbeiroNome,
+    serviceId: agendamento.servicoId,
+    serviceName: agendamento.servicoNome,
+    date: agendamento.data,
+    time: agendamento.hora,
+    price: agendamento.precoCentavos / 100,
+    status: STATUS_PARA_UI[agendamento.status],
+    notes: agendamento.observacoes,
+  }
+}
+
+/** Data de hoje no formato AAAA-MM-DD (fuso local). */
+export function hojeLocal(): string {
+  const agora = new Date()
+  const mes = String(agora.getMonth() + 1).padStart(2, '0')
+  const dia = String(agora.getDate()).padStart(2, '0')
+  return `${agora.getFullYear()}-${mes}-${dia}`
+}

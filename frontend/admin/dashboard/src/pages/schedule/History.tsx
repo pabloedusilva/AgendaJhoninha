@@ -1,10 +1,12 @@
-import { useEffect, useState, useMemo } from 'react'
+import { useEffect, useState, useMemo, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { getMockHistoryBookings, type Booking } from '@barber/data/mockHistoryBookings'
-
-// TODO: Backend Integration
-// GET /api/bookings/history?page=1&limit=10&year=2026&month=10&status=completed
-// Query params: page, limit, year, month, status
+import type { Booking } from '@barber/types/bookings'
+import { formatPhone } from '../../utils/format'
+import {
+  listarTodosAgendamentos,
+  mensagemDeErro,
+  paraBookingUi,
+} from '@barber/lib/api'
 
 const ITEMS_PER_PAGE = 10
 
@@ -12,35 +14,35 @@ export default function History() {
   const navigate = useNavigate()
   const [allBookings, setAllBookings] = useState<Booking[]>([])
   const [isLoading, setIsLoading] = useState(true)
-  
+  const [erro, setErro] = useState<string | null>(null)
+
   // Filtros
-  const [selectedYear, setSelectedYear] = useState<number>(2026)
+  const [selectedYear, setSelectedYear] = useState<number>(new Date().getFullYear())
   const [selectedMonth, setSelectedMonth] = useState<number | 'all'>('all')
-  const [selectedStatus, setSelectedStatus] = useState<'all' | 'completed' | 'cancelled'>('all')
-  
+  const [selectedStatus, setSelectedStatus] = useState<'all' | Booking['status']>('all')
+
   // Paginação
   const [currentPage, setCurrentPage] = useState(1)
+
+  // A API filtra por dia/status; o histórico busca tudo (paginado de 500
+  // em 500) e aplica os filtros de ano/mês/status na tela.
+  const loadHistory = useCallback(async () => {
+    setIsLoading(true)
+    setErro(null)
+    try {
+      const agendamentos = await listarTodosAgendamentos()
+      setAllBookings(agendamentos.map(paraBookingUi))
+    } catch (error) {
+      setErro(mensagemDeErro(error, 'Não foi possível carregar o histórico.'))
+    } finally {
+      setIsLoading(false)
+    }
+  }, [])
 
   useEffect(() => {
     document.title = 'Agenda Jhoninha | Histórico de Agendamentos'
     loadHistory()
-  }, [])
-
-  const loadHistory = () => {
-    setIsLoading(true)
-    try {
-      // TODO: Backend Integration
-      // Aqui virá a chamada para a API
-      const mockData = getMockHistoryBookings()
-      setAllBookings(mockData)
-    } catch (error) {
-      console.error('Error loading history:', error)
-      const mockData = getMockHistoryBookings()
-      setAllBookings(mockData)
-    } finally {
-      setIsLoading(false)
-    }
-  }
+  }, [loadHistory])
 
   // Filtragem dos dados
   const filteredBookings = useMemo(() => {
@@ -48,14 +50,14 @@ export default function History() {
 
     // Filtro por ano
     filtered = filtered.filter(booking => {
-      const bookingYear = new Date(booking.date).getFullYear()
+      const bookingYear = Number(booking.date.slice(0, 4))
       return bookingYear === selectedYear
     })
 
     // Filtro por mês
     if (selectedMonth !== 'all') {
       filtered = filtered.filter(booking => {
-        const bookingMonth = new Date(booking.date).getMonth() + 1
+        const bookingMonth = Number(booking.date.slice(5, 7))
         return bookingMonth === selectedMonth
       })
     }
@@ -90,7 +92,8 @@ export default function History() {
 
   // Anos disponíveis (para o filtro)
   const availableYears = useMemo(() => {
-    const years = new Set(allBookings.map(b => new Date(b.date).getFullYear()))
+    const years = new Set(allBookings.map(b => Number(b.date.slice(0, 4))))
+    years.add(new Date().getFullYear())
     return Array.from(years).sort((a, b) => b - a)
   }, [allBookings])
 
@@ -116,11 +119,12 @@ export default function History() {
     const total = filteredBookings.length
     const completed = filteredBookings.filter(b => b.status === 'completed').length
     const cancelled = filteredBookings.filter(b => b.status === 'cancelled').length
+    const noShow = filteredBookings.filter(b => b.status === 'no_show').length
     const totalRevenue = filteredBookings
       .filter(b => b.status === 'completed')
       .reduce((sum, b) => sum + b.price, 0)
 
-    return { total, completed, cancelled, totalRevenue }
+    return { total, completed, cancelled, noShow, totalRevenue }
   }, [filteredBookings])
 
   const handlePageChange = (page: number) => {
@@ -224,6 +228,18 @@ export default function History() {
     )
   }
 
+  if (erro) {
+    return (
+      <div className="card text-center py-12">
+        <p className="text-text font-semibold mb-2">Erro ao carregar o histórico</p>
+        <p className="text-text-dim mb-6">{erro}</p>
+        <button onClick={loadHistory} className="btn btn-primary">
+          Tentar novamente
+        </button>
+      </div>
+    )
+  }
+
   return (
     <div className="grid gap-8">
       {/* Header */}
@@ -237,7 +253,7 @@ export default function History() {
       </div>
 
       {/* Estatísticas */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 animate-fade-in-delayed">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4 animate-fade-in-delayed">
         <div className="card">
           <p className="text-text-dim text-sm mb-1">Total</p>
           <p className="text-2xl font-bold text-text">{stats.total}</p>
@@ -249,6 +265,10 @@ export default function History() {
         <div className="card">
           <p className="text-text-dim text-sm mb-1">Cancelados</p>
           <p className="text-2xl font-bold text-red-400">{stats.cancelled}</p>
+        </div>
+        <div className="card">
+          <p className="text-text-dim text-sm mb-1">Faltaram</p>
+          <p className="text-2xl font-bold text-orange-400">{stats.noShow}</p>
         </div>
         <div className="card">
           <p className="text-text-dim text-sm mb-1">Receita</p>
@@ -294,12 +314,14 @@ export default function History() {
             <label className="block text-sm font-medium text-text mb-2">Status</label>
             <select
               value={selectedStatus}
-              onChange={(e) => setSelectedStatus(e.target.value as 'all' | 'completed' | 'cancelled')}
+              onChange={(e) => setSelectedStatus(e.target.value as 'all' | Booking['status'])}
               className="w-full px-4 py-3 bg-surface border border-border rounded-xl text-text focus:outline-none focus:border-gold transition-colors"
             >
               <option value="all">Todos os status</option>
+              <option value="scheduled">Agendados</option>
               <option value="completed">Concluídos</option>
               <option value="cancelled">Cancelados</option>
+              <option value="no_show">Faltaram</option>
             </select>
           </div>
         </div>
@@ -360,8 +382,18 @@ export default function History() {
                     </svg>
                   )
                 },
-                scheduled: { 
-                  label: 'Agendado', 
+                no_show: {
+                  label: 'Faltou',
+                  color: 'text-orange-400',
+                  bg: 'bg-orange-400/15 border-orange-400/30',
+                  icon: (
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                  )
+                },
+                scheduled: {
+                  label: 'Agendado',
                   color: 'text-blue-400', 
                   bg: 'bg-blue-400/15 border-blue-400/30',
                   icon: (
@@ -399,7 +431,7 @@ export default function History() {
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-4 pt-4 border-t border-border">
                       <div>
                         <p className="text-xs text-text-dim mb-1">Telefone</p>
-                        <p className="text-sm text-text font-medium">{booking.clientPhone}</p>
+                        <p className="text-sm text-text font-medium">{formatPhone(booking.clientPhone)}</p>
                       </div>
                       <div>
                         <p className="text-xs text-text-dim mb-1">Profissional</p>
@@ -415,15 +447,6 @@ export default function History() {
                       </div>
                     </div>
 
-                    {/* Informação adicional para cancelados */}
-                    {booking.status === 'cancelled' && booking.cancelledBy && (
-                      <div className="pt-3 border-t border-border">
-                        <p className="text-xs text-red-400/70">
-                          Cancelado por: {booking.cancelledBy === 'admin' ? 'Administrador' : 'Cliente'}
-                          {booking.cancelledAt && ` • ${new Date(booking.cancelledAt).toLocaleDateString('pt-BR')}`}
-                        </p>
-                      </div>
-                    )}
                   </div>
                 </div>
               )

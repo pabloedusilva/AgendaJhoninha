@@ -1,0 +1,87 @@
+/**
+ * Middlewares de segurança da API.
+ *
+ * - Helmet com cabeçalhos restritivos (API JSON, sem HTML);
+ * - CORS por allowlist de origens (origem fora da lista simplesmente
+ *   não recebe os cabeçalhos, sem gerar erro 500);
+ * - limite de corpo da requisição;
+ * - rate limits global, de login e de criação de agendamento;
+ * - verificação de Origin nas rotas que usam cookie (refresh/logout),
+ *   como defesa CSRF no deploy cross-domain.
+ */
+import cors from 'cors'
+import helmet from 'helmet'
+import rateLimit from 'express-rate-limit'
+import { ambiente } from '../config/ambiente.js'
+import { ErroAplicacao } from '../utilitarios/erros.js'
+
+export const cabecalhosSeguranca = helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'none'"],
+      frameAncestors: ["'none'"],
+      baseUri: ["'none'"],
+      formAction: ["'none'"],
+    },
+  },
+  crossOriginResourcePolicy: { policy: 'same-site' },
+  referrerPolicy: { policy: 'no-referrer' },
+})
+
+export const corsConfigurado = cors({
+  origin(origem, retorno) {
+    // Requisições sem Origin (curl, health check) são permitidas;
+    // o navegador só lê a resposta se a origem estiver na allowlist.
+    if (!origem || ambiente.CORS_ORIGENS.includes(origem.replace(/\/$/, ''))) {
+      return retorno(null, true)
+    }
+    return retorno(null, false)
+  },
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+  maxAge: 600,
+})
+
+const respostaLimite = {
+  erro: { codigo: 'muitas_requisicoes', mensagem: 'Muitas requisições. Tente novamente em instantes.' },
+}
+
+export const limiteGlobal = rateLimit({
+  windowMs: 60_000,
+  limit: 300,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: respostaLimite,
+  skip: (requisicao) => requisicao.path === '/api/saude',
+})
+
+export const limiteLogin = rateLimit({
+  windowMs: 15 * 60_000,
+  limit: 10,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: {
+    erro: { codigo: 'muitas_tentativas', mensagem: 'Muitas tentativas de login. Aguarde alguns minutos.' },
+  },
+})
+
+export const limiteAgendamento = rateLimit({
+  windowMs: 60 * 60_000,
+  limit: 20,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: respostaLimite,
+})
+
+/**
+ * Defesa CSRF para rotas autenticadas por cookie: a Origin, quando
+ * presente, precisa estar na allowlist.
+ */
+export function exigirOrigemPermitida(requisicao, _resposta, proximo) {
+  const origem = requisicao.get('origin')
+  if (origem && !ambiente.CORS_ORIGENS.includes(origem.replace(/\/$/, ''))) {
+    return proximo(new ErroAplicacao(403, 'origem_nao_permitida', 'Origem não permitida.'))
+  }
+  return proximo()
+}

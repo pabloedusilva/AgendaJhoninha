@@ -1,40 +1,52 @@
-import { useEffect, useState, useMemo } from 'react'
+import { useEffect, useState, useMemo, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import CurrentBookingHighlight from '@/components/bookings/CurrentBookingHighlight'
-import { getMockBookings, type Booking } from '@barber/data/mockBookings'
-
-// TODO: Backend Integration - Replace localStorage with API calls
-// GET /api/stats/overview - Dashboard statistics
-// GET /api/bookings/current - Get current booking in progress
-
-interface DashboardStats {
-  totalBarbers: number
-  totalClients: number
-  bookingsMonth: number
-  bookingsWeek: number
-  bookingsToday: number
-}
+import type { Booking } from '@barber/types/bookings'
+import {
+  hojeLocal,
+  listarAgendamentos,
+  listarBarbeiros,
+  mensagemDeErro,
+  obterEstatisticas,
+  paraBookingUi,
+  type EstatisticasApi,
+} from '@barber/lib/api'
 
 export default function DashboardHome() {
   const navigate = useNavigate()
-  const [stats, setStats] = useState<DashboardStats>({
-    totalBarbers: 1,
-    totalClients: 0,
-    bookingsMonth: 0,
-    bookingsWeek: 0,
-    bookingsToday: 0
-  })
+  const [estatisticas, setEstatisticas] = useState<EstatisticasApi | null>(null)
+  const [totalBarbeiros, setTotalBarbeiros] = useState(0)
   const [bookings, setBookings] = useState<Booking[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  const [erro, setErro] = useState<string | null>(null)
   const [now, setNow] = useState(new Date())
 
   useEffect(() => {
     document.title = 'Agenda Jhoninha | Home'
   }, [])
 
+  const loadDashboardData = useCallback(async () => {
+    setIsLoading(true)
+    setErro(null)
+    try {
+      const [stats, barbeiros, agendamentosHoje] = await Promise.all([
+        obterEstatisticas(),
+        listarBarbeiros(),
+        listarAgendamentos({ data: hojeLocal(), status: 'confirmado', limite: 500 }),
+      ])
+      setEstatisticas(stats)
+      setTotalBarbeiros(barbeiros.filter((b) => b.ativo).length)
+      setBookings(agendamentosHoje.map(paraBookingUi))
+    } catch (error) {
+      setErro(mensagemDeErro(error, 'Não foi possível carregar o dashboard.'))
+    } finally {
+      setIsLoading(false)
+    }
+  }, [])
+
   useEffect(() => {
     loadDashboardData()
-  }, [])
+  }, [loadDashboardData])
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -44,72 +56,20 @@ export default function DashboardHome() {
     return () => clearInterval(timer)
   }, [])
 
-  const loadDashboardData = () => {
-    setIsLoading(true)
-    try {
-      const allBookings = getMockBookings()
-      localStorage.setItem('userBookings', JSON.stringify(allBookings))
-
-      // Data fixa: 18 de outubro de 2026
-      const todayDate = '2026-10-18'
-      const today = new Date(todayDate)
-      const weekAgo = new Date(today)
-      weekAgo.setDate(weekAgo.getDate() - 7)
-      const monthStart = new Date(today.getFullYear(), today.getMonth(), 1)
-
-      const scheduledBookings = allBookings.filter(b => b.status === 'scheduled')
-      const uniqueClients = new Set(scheduledBookings.map(b => b.clientPhone))
-
-      const bookingsToday = scheduledBookings.filter(b => b.date === todayDate).length
-
-      const bookingsWeek = scheduledBookings.filter(b => {
-        const bookingDate = new Date(b.date)
-        return bookingDate >= weekAgo
-      }).length
-
-      const bookingsMonth = scheduledBookings.filter(b => {
-        const bookingDate = new Date(b.date)
-        return bookingDate >= monthStart
-      }).length
-
-      setStats({
-        totalBarbers: 1,
-        totalClients: uniqueClients.size,
-        bookingsMonth,
-        bookingsWeek,
-        bookingsToday
-      })
-
-      setBookings(allBookings)
-    } catch (error) {
-      const allBookings = getMockBookings()
-      localStorage.setItem('userBookings', JSON.stringify(allBookings))
-      setBookings(allBookings)
-    } finally {
-      setIsLoading(false)
-    }
-  }
-
-  // Agendamento em andamento (mais próximo do horário atual)
+  // Próximo agendamento confirmado de hoje
   const currentBooking = useMemo(() => {
-    const now = new Date()
     const currentTime = now.getHours() * 60 + now.getMinutes()
-    
-    // Data fixa: 18 de outubro de 2026
-    const todayDate = '2026-10-18'
-    
     const scheduled = bookings
-      .filter(b => b.status === 'scheduled' && b.date === todayDate)
-      .map(b => {
+      .filter((b) => b.status === 'scheduled')
+      .map((b) => {
         const [hours, minutes] = b.time.split(':').map(Number)
-        const bookingTime = hours * 60 + minutes
-        return { ...b, minutesFromNow: bookingTime - currentTime }
+        return { ...b, minutesFromNow: hours * 60 + minutes - currentTime }
       })
-      .filter(b => b.minutesFromNow >= 0)
+      .filter((b) => b.minutesFromNow >= 0)
       .sort((a, b) => a.minutesFromNow - b.minutesFromNow)
-    
+
     return scheduled.length > 0 ? scheduled[0] : null
-  }, [bookings])
+  }, [bookings, now])
 
   if (isLoading) {
     return (
@@ -118,6 +78,18 @@ export default function DashboardHome() {
           <div className="w-12 h-12 border-4 border-gold border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
           <p className="text-text-dim">Carregando dashboard...</p>
         </div>
+      </div>
+    )
+  }
+
+  if (erro) {
+    return (
+      <div className="card text-center py-12">
+        <p className="text-text font-semibold mb-2">Erro ao carregar o dashboard</p>
+        <p className="text-text-dim mb-6">{erro}</p>
+        <button onClick={loadDashboardData} className="btn btn-primary">
+          Tentar novamente
+        </button>
       </div>
     )
   }
@@ -169,7 +141,7 @@ export default function DashboardHome() {
               <p className="text-gold text-sm mb-1 font-bold">
                 Hoje
               </p>
-              <p className="text-3xl font-bold text-gold drop-shadow-[0_0_8px_rgba(212,175,55,0.3)]">{stats.bookingsToday}</p>
+              <p className="text-3xl font-bold text-gold drop-shadow-[0_0_8px_rgba(212,175,55,0.3)]">{estatisticas?.hojeConfirmados ?? 0}</p>
             </div>
             <div className="w-12 h-12 rounded-xl bg-gold/15 border border-gold/30 flex items-center justify-center text-gold group-hover:scale-110 transition-transform shadow-lg shadow-gold/20">
               <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -184,7 +156,7 @@ export default function DashboardHome() {
           <div className="flex items-center justify-between">
             <div className="flex-1">
               <p className="text-text-dim text-sm mb-1">Barbeiros</p>
-              <p className="text-3xl font-bold text-text">{stats.totalBarbers}</p>
+              <p className="text-3xl font-bold text-text">{totalBarbeiros}</p>
             </div>
             <div className="w-12 h-12 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400 group-hover:scale-110 transition-transform">
               <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -194,12 +166,12 @@ export default function DashboardHome() {
           </div>
         </div>
 
-        {/* Total Clientes */}
+        {/* Concluídos hoje */}
         <div className="stat-card card-hover group">
           <div className="flex items-center justify-between">
             <div className="flex-1">
-              <p className="text-text-dim text-sm mb-1">Clientes</p>
-              <p className="text-3xl font-bold text-text">{stats.totalClients}</p>
+              <p className="text-text-dim text-sm mb-1">Concluídos hoje</p>
+              <p className="text-3xl font-bold text-text">{estatisticas?.hojeConcluidos ?? 0}</p>
             </div>
             <div className="w-12 h-12 rounded-xl bg-green-500/10 border border-green-500/20 flex items-center justify-center text-green-400 group-hover:scale-110 transition-transform">
               <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -209,12 +181,12 @@ export default function DashboardHome() {
           </div>
         </div>
 
-        {/* Agendamentos da Semana */}
+        {/* Próximos agendamentos */}
         <div className="stat-card card-hover group">
           <div className="flex items-center justify-between">
             <div className="flex-1">
-              <p className="text-text-dim text-sm mb-1">Semana</p>
-              <p className="text-3xl font-bold text-text">{stats.bookingsWeek}</p>
+              <p className="text-text-dim text-sm mb-1">Próximos</p>
+              <p className="text-3xl font-bold text-text">{estatisticas?.proximos ?? 0}</p>
             </div>
             <div className="w-12 h-12 rounded-xl bg-yellow-500/10 border border-yellow-500/20 flex items-center justify-center text-yellow-400 group-hover:scale-110 transition-transform">
               <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -228,8 +200,14 @@ export default function DashboardHome() {
         <div className="stat-card card-hover group">
           <div className="flex items-center justify-between">
             <div className="flex-1">
-              <p className="text-text-dim text-sm mb-1">Mês</p>
-              <p className="text-3xl font-bold text-text">{stats.bookingsMonth}</p>
+              <p className="text-text-dim text-sm mb-1">Concluídos no mês</p>
+              <p className="text-3xl font-bold text-text">{estatisticas?.mesConcluidos ?? 0}</p>
+              <p className="text-xs text-gold mt-1">
+                {((estatisticas?.mesReceitaCentavos ?? 0) / 100).toLocaleString('pt-BR', {
+                  style: 'currency',
+                  currency: 'BRL',
+                })}
+              </p>
             </div>
             <div className="w-12 h-12 rounded-xl bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-400 group-hover:scale-110 transition-transform">
               <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">

@@ -3,13 +3,17 @@ import { useServices } from '../../hooks/useServices'
 import { useNotification } from '../../contexts/NotificationContext'
 import type { Service, ServiceFormData } from '../../types/service.types'
 import { ServiceCard, ServiceModal, DeleteConfirmModal } from '../../components/Services'
+import { mensagemDeErro } from '../../lib/api'
 
 export default function ListServices() {
-  const { services, isLoading, createService, updateService, deleteService } = useServices()
+  const { services, isLoading, error, createService, updateService, deleteService, refresh } =
+    useServices()
   const { showSuccess, showError } = useNotification()
   const [modalOpen, setModalOpen] = useState(false)
   const [editingService, setEditingService] = useState<Service | null>(null)
   const [deleteServiceId, setDeleteServiceId] = useState<string | null>(null)
+  const [isSaving, setIsSaving] = useState(false)
+  const [isDeleting, setIsDeleting] = useState(false)
 
   useEffect(() => {
     document.title = 'Agenda Jhoninha | Serviços'
@@ -25,40 +29,43 @@ export default function ListServices() {
     setModalOpen(true)
   }
 
-  const handleSubmit = (formData: ServiceFormData) => {
+  const handleSubmit = async (formData: ServiceFormData) => {
+    const dados = {
+      name: formData.name,
+      description: formData.description,
+      price: parseFloat(formData.price.replace(',', '.')),
+      duration: parseInt(formData.duration),
+      image: formData.image,
+      active: formData.active
+    }
+    setIsSaving(true)
     try {
       if (editingService) {
-        updateService(editingService.id, {
-          name: formData.name,
-          price: parseFloat(formData.price),
-          duration: parseInt(formData.duration),
-          image: formData.image
-        })
+        await updateService(editingService.id, dados)
         showSuccess('Serviço atualizado!', 'As alterações foram salvas com sucesso.')
       } else {
-        createService({
-          name: formData.name,
-          price: parseFloat(formData.price),
-          duration: parseInt(formData.duration),
-          image: formData.image
-        })
+        await createService(dados)
         showSuccess('Serviço adicionado!', 'O novo serviço foi cadastrado com sucesso.')
       }
       setModalOpen(false)
     } catch (error) {
-      showError('Erro ao salvar', 'Não foi possível salvar o serviço. Tente novamente.')
+      showError('Erro ao salvar', mensagemDeErro(error))
+    } finally {
+      setIsSaving(false)
     }
   }
 
-  const handleDeleteConfirm = () => {
-    if (deleteServiceId) {
-      try {
-        deleteService(deleteServiceId)
-        showSuccess('Serviço excluído!', 'O serviço foi removido com sucesso.')
-        setDeleteServiceId(null)
-      } catch (error) {
-        showError('Erro ao excluir', 'Não foi possível excluir o serviço. Tente novamente.')
-      }
+  const handleDeleteConfirm = async () => {
+    if (!deleteServiceId) return
+    setIsDeleting(true)
+    try {
+      await deleteService(deleteServiceId)
+      showSuccess('Serviço desativado!', 'Ele não aparece mais para agendamento.')
+      setDeleteServiceId(null)
+    } catch (error) {
+      showError('Erro ao desativar', mensagemDeErro(error))
+    } finally {
+      setIsDeleting(false)
     }
   }
 
@@ -90,7 +97,15 @@ export default function ListServices() {
       </div>
 
       {/* Services Grid */}
-      {services.length === 0 ? (
+      {error ? (
+        <div className="card text-center py-12">
+          <p className="text-text font-semibold mb-2">Erro ao carregar serviços</p>
+          <p className="text-text-dim mb-6">{error}</p>
+          <button onClick={refresh} className="btn btn-primary">
+            Tentar novamente
+          </button>
+        </div>
+      ) : services.length === 0 ? (
         <div className="card text-center py-12">
           <div className="w-16 h-16 rounded-full bg-surface border border-border flex items-center justify-center mx-auto mb-4">
             <svg className="w-8 h-8 text-text-dim" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -118,6 +133,7 @@ export default function ListServices() {
         editingService={editingService}
         onClose={() => setModalOpen(false)}
         onSubmit={handleSubmit}
+        isSaving={isSaving}
       />
 
       {/* Delete Confirmation Modal */}
@@ -125,6 +141,7 @@ export default function ListServices() {
         isOpen={!!deleteServiceId}
         onConfirm={handleDeleteConfirm}
         onCancel={() => setDeleteServiceId(null)}
+        isDeleting={isDeleting}
       />
     </div>
   )

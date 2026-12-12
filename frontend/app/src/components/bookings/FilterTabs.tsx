@@ -1,15 +1,16 @@
-import { BookingsFilter } from '../../types/bookings'
+import { FiltroAgendamentos } from '../../types/bookings'
 
 interface FilterTabsProps {
-  currentFilter: BookingsFilter
-  onFilterChange: (filter: BookingsFilter) => void
+  currentFilter: FiltroAgendamentos
+  onFilterChange: (filter: FiltroAgendamentos) => void
 }
 
-const filters: { label: string; value: BookingsFilter['status'] }[] = [
+const filters: { label: string; value: FiltroAgendamentos['status'] }[] = [
   { label: 'Todos', value: 'all' },
-  { label: 'Agendados', value: 'scheduled' },
-  { label: 'Concluídos', value: 'completed' },
-  { label: 'Cancelados', value: 'cancelled' }
+  { label: 'Agendados', value: 'confirmado' },
+  { label: 'Concluídos', value: 'concluido' },
+  { label: 'Cancelados', value: 'cancelado' },
+  { label: 'Faltaram', value: 'faltou' }
 ]
 
 export default function FilterTabs({ currentFilter, onFilterChange }: FilterTabsProps) {
