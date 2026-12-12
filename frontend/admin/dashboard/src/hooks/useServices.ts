@@ -1,87 +1,94 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import type { Service } from '../types/service.types'
+import {
+  atualizarServico,
+  criarServico,
+  desativarServico,
+  listarServicos,
+  mensagemDeErro,
+  type DadosServico,
+  type ServicoApi,
+} from '../lib/api'
+import { SERVICE_IMAGES } from '../constants/serviceImages'
 
-const STORAGE_KEY = 'barbershop_services'
+function paraServicoUi(servico: ServicoApi): Service {
+  return {
+    id: servico.id,
+    name: servico.nome,
+    description: servico.descricao,
+    price: servico.precoCentavos / 100,
+    duration: servico.duracaoMinutos,
+    image: servico.imagemUrl || SERVICE_IMAGES[0],
+    active: servico.ativo,
+  }
+}
 
-const DEFAULT_SERVICES: Service[] = [
-  { id: 'svc_cut', name: 'Corte de cabelo', price: 35.0, duration: 45, image: '/assets/images/services/servico-cabelo-preto.jpg' },
-  { id: 'svc_barbe', name: 'Barba/Acabamento', price: 25.0, duration: 30, image: '/assets/images/services/servico-barba-preto.jpg' },
-  { id: 'svc_sobr', name: 'Sobrancelha', price: 15.0, duration: 30, image: '/assets/images/services/servico-sobrancelha-preto.jpg' },
-  { id: 'svc_pig', name: 'Pigmentação', price: 60.0, duration: 60, image: '/assets/images/services/servico-maquina-preto.jpg' },
-  { id: 'svc_degrade', name: 'Degradê', price: 45.0, duration: 45, image: '/assets/images/services/servico-corte2-preto.jpg' },
-  { id: 'svc_kids', name: 'Infantil', price: 30.0, duration: 30, image: '/assets/images/services/servico-corte-infantil-preto.jpg' }
-]
+function paraDadosApi(servico: Omit<Service, 'id'>): DadosServico {
+  return {
+    nome: servico.name,
+    descricao: servico.description?.trim() || undefined,
+    precoCentavos: Math.round(servico.price * 100),
+    duracaoMinutos: servico.duration,
+    imagemUrl: servico.image,
+    ativo: servico.active,
+  }
+}
 
-/**
- * Hook to manage services with localStorage persistence
- * TODO: Replace with API calls when backend is ready
- * - GET /api/services - List all services
- * - POST /api/services - Create new service
- * - PATCH /api/services/:id - Update service
- * - DELETE /api/services/:id - Delete service
- */
+/** Serviços reais da API (GET/POST/PATCH/DELETE /api/admin/servicos). */
 export function useServices() {
   const [services, setServices] = useState<Service[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
 
-  useEffect(() => {
-    loadServices()
-  }, [])
-
-  const loadServices = () => {
+  const loadServices = useCallback(async () => {
     setIsLoading(true)
+    setError(null)
     try {
-      const servicesRaw = localStorage.getItem(STORAGE_KEY)
-      const loadedServices: Service[] = servicesRaw ? JSON.parse(servicesRaw) : DEFAULT_SERVICES
-      setServices(loadedServices)
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(loadedServices))
-    } catch (error) {
-      console.error('Error loading services:', error)
-      setServices(DEFAULT_SERVICES)
+      setServices((await listarServicos()).map(paraServicoUi))
+    } catch (erro) {
+      setError(mensagemDeErro(erro, 'Não foi possível carregar os serviços.'))
     } finally {
       setIsLoading(false)
     }
+  }, [])
+
+  useEffect(() => {
+    loadServices()
+  }, [loadServices])
+
+  const createService = async (serviceData: Omit<Service, 'id'>): Promise<Service> => {
+    const criado = paraServicoUi(await criarServico(paraDadosApi(serviceData)))
+    setServices((prev) => [...prev, criado])
+    return criado
   }
 
-  const createService = (serviceData: Omit<Service, 'id'>): Service => {
-    const newService: Service = {
-      ...serviceData,
-      id: `svc_${Date.now()}`
-    }
-    const updated = [...services, newService]
-    setServices(updated)
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated))
-    return newService
+  const updateService = async (
+    id: string,
+    serviceData: Omit<Service, 'id'>,
+  ): Promise<Service> => {
+    const atualizado = paraServicoUi(await atualizarServico(id, paraDadosApi(serviceData)))
+    setServices((prev) => prev.map((s) => (s.id === id ? atualizado : s)))
+    return atualizado
   }
 
-  const updateService = (id: string, serviceData: Omit<Service, 'id'>): Service | null => {
-    const updated = services.map(s => s.id === id ? { ...serviceData, id } : s)
-    const updatedService = updated.find(s => s.id === id)
-    if (!updatedService) return null
-    
-    setServices(updated)
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated))
-    return updatedService
-  }
-
-  const deleteService = (id: string): boolean => {
-    const updated = services.filter(s => s.id !== id)
-    setServices(updated)
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated))
-    return true
+  /** Excluir na tela desativa o serviço na API (ele some da agenda pública). */
+  const deleteService = async (id: string): Promise<void> => {
+    const desativado = paraServicoUi(await desativarServico(id))
+    setServices((prev) => prev.map((s) => (s.id === id ? desativado : s)))
   }
 
   const getServiceById = (id: string): Service | undefined => {
-    return services.find(s => s.id === id)
+    return services.find((s) => s.id === id)
   }
 
   return {
     services,
     isLoading,
+    error,
     createService,
     updateService,
     deleteService,
     getServiceById,
-    refresh: loadServices
+    refresh: loadServices,
   }
 }

@@ -1,28 +1,19 @@
 import { Check } from 'lucide-react'
 import { useState, useEffect } from 'react'
 
-interface Booking {
-  id: string
-  clientName: string
-  clientPhone: string
-  professionalId: string
-  professionalName: string
-  serviceId: string
-  serviceName: string
-  date: string
-  time: string
-  price: number
-  status: 'scheduled' | 'completed' | 'cancelled'
-}
+import type { Booking } from '@barber/types/bookings'
 
 interface CurrentBookingHighlightProps {
   booking: Booking
-  onComplete?: (bookingId: string) => void
+  /** Conclui na API; rejeita se falhar (o card permanece visível). */
+  onComplete?: (bookingId: string) => Promise<void>
+  /** Chamado após a animação de sucesso, para a lista se atualizar. */
+  onCompleteAnimationEnd?: () => void
   onViewDetails?: (bookingId: string) => void
   onCancel?: (bookingId: string) => void
 }
 
-export default function CurrentBookingHighlight({ booking, onComplete, onViewDetails, onCancel }: CurrentBookingHighlightProps) {
+export default function CurrentBookingHighlight({ booking, onComplete, onCompleteAnimationEnd, onViewDetails, onCancel }: CurrentBookingHighlightProps) {
   const [isCompleting, setIsCompleting] = useState(false)
   const [showSuccessAnimation, setShowSuccessAnimation] = useState(false)
   const [isExiting, setIsExiting] = useState(false)
@@ -47,13 +38,15 @@ export default function CurrentBookingHighlight({ booking, onComplete, onViewDet
     if (isCompleting || !onComplete) return
     
     setIsCompleting(true)
-    
-    // TODO: Backend Integration
-    // PATCH /api/bookings/:id/complete - Mark booking as completed
-    
-    // Simula delay de processamento (backend)
-    await new Promise(resolve => setTimeout(resolve, 500))
-    
+
+    try {
+      await onComplete(booking.id)
+    } catch {
+      // A tela já mostrou o erro; o card volta ao estado normal.
+      setIsCompleting(false)
+      return
+    }
+
     // Mostra animação de sucesso
     setShowSuccessAnimation(true)
     
@@ -67,8 +60,8 @@ export default function CurrentBookingHighlight({ booking, onComplete, onViewDet
     // Aguarda animação de saída completa
     await new Promise(resolve => setTimeout(resolve, 600))
     
-    // Chama callback para atualizar o estado
-    onComplete(booking.id)
+    // Avisa a lista para se atualizar depois da animação
+    onCompleteAnimationEnd?.()
   }
 
   return (
@@ -252,7 +245,7 @@ export default function CurrentBookingHighlight({ booking, onComplete, onViewDet
         )}
       </div>
 
-      <style jsx>{`
+      <style>{`
         @keyframes slide-in-from-bottom {
           0% {
             opacity: 0;

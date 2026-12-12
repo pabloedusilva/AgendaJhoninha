@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { Routes, Route, Navigate, useNavigate } from 'react-router-dom'
 import DashboardLayout from './layout/DashboardLayout'
+import RequireAuth from './routes/guards/RequireAuth'
 import AuthLayout from '@auth/layout/AuthLayout'
 
 // Auth Pages
@@ -25,7 +26,11 @@ export default function App() {
 
   useEffect(() => {
     const goOffline = () => navigate('/offline', { replace: true })
-    const goOnline  = () => navigate('/dashboard', { replace: true })
+    const goOnline = () => {
+      if (window.location.hash.includes('/offline')) {
+        navigate('/dashboard', { replace: true })
+      }
+    }
 
     if (!navigator.onLine) goOffline()
 
@@ -47,36 +52,36 @@ export default function App() {
         <Route path="logout" element={<Logout />} />
 
         {/* Dashboard Routes (Protected) */}
-        <Route path="dashboard" element={<DashboardLayout />}>
+        <Route path="dashboard" element={<RequireAuth><DashboardLayout /></RequireAuth>}>
           <Route index element={<DashboardHome />} />
         </Route>
 
-        <Route path="agendamentos" element={<DashboardLayout />}>
+        <Route path="agendamentos" element={<RequireAuth><DashboardLayout /></RequireAuth>}>
           <Route index element={<BookingsList />} />
           <Route path=":id" element={<BookingDetails />} />
         </Route>
 
-        <Route path="historico" element={<DashboardLayout />}>
+        <Route path="historico" element={<RequireAuth><DashboardLayout /></RequireAuth>}>
           <Route index element={<History />} />
         </Route>
 
-        <Route path="servicos" element={<DashboardLayout />}>
+        <Route path="servicos" element={<RequireAuth><DashboardLayout /></RequireAuth>}>
           <Route index element={<ServicesList />} />
         </Route>
 
-        <Route path="profissionais" element={<DashboardLayout />}>
+        <Route path="profissionais" element={<RequireAuth><DashboardLayout /></RequireAuth>}>
           <Route index element={<ProfessionalsList />} />
         </Route>
 
-        <Route path="horarios" element={<DashboardLayout />}>
+        <Route path="horarios" element={<RequireAuth><DashboardLayout /></RequireAuth>}>
           <Route index element={<WorkingHoursSettings />} />
         </Route>
 
-        <Route path="configuracoes" element={<DashboardLayout />}>
+        <Route path="configuracoes" element={<RequireAuth><DashboardLayout /></RequireAuth>}>
           <Route index element={<BarbershopSettings />} />
         </Route>
 
-        <Route path="conta" element={<DashboardLayout />}>
+        <Route path="conta" element={<RequireAuth><DashboardLayout /></RequireAuth>}>
           <Route index element={<AccountSettings />} />
         </Route>
 

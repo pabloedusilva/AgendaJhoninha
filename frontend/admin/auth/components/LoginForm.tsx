@@ -1,29 +1,33 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import Input from './ui/Input'
 import Button from './ui/Button'
+import { useAuth } from '../hooks/useAuth'
+import { mensagemDeErro } from '@barber/lib/api'
 
 export default function LoginForm() {
   const navigate = useNavigate()
+  const location = useLocation()
+  const { entrar } = useAuth()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
-  const [rememberMe, setRememberMe] = useState(false)
+  const [erro, setErro] = useState<string | null>(null)
+  const [enviando, setEnviando] = useState(false)
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    // TODO: Backend integration - Replace with actual authentication API call
-    // POST /api/auth/login
-    // Body: { username, password }
-    // Response: { token, user }
-    
-    // For now, any input redirects to dashboard (demo mode)
-    localStorage.setItem('barber_auth_demo', 'true')
-    localStorage.setItem('barber_username', username)
-    if (rememberMe) {
-      localStorage.setItem('barber_remember', 'true')
+    setErro(null)
+    setEnviando(true)
+    try {
+      await entrar(username.trim(), password)
+      const destino = (location.state as { de?: string } | null)?.de
+      navigate(destino && destino !== '/login' ? destino : '/dashboard', { replace: true })
+    } catch (error) {
+      setErro(mensagemDeErro(error, 'Não foi possível entrar. Tente novamente.'))
+    } finally {
+      setEnviando(false)
     }
-    navigate('/dashboard')
   }
 
   return (
@@ -68,20 +72,17 @@ export default function LoginForm() {
         </button>
       </div>
 
-      <div className="flex items-center justify-start text-sm">
-        <label className="flex items-center gap-2 cursor-pointer">
-          <input 
-            type="checkbox" 
-            className="w-4 h-4 rounded border-border bg-[#131313] text-gold focus:ring-2 focus:ring-gold/60"
-            checked={rememberMe}
-            onChange={(e) => setRememberMe(e.target.checked)}
-          />
-          <span className="text-text-dim">Lembrar de mim</span>
-        </label>
-      </div>
+      {erro && (
+        <div
+          role="alert"
+          className="p-3 rounded-xl border border-red-500/30 bg-red-500/10 text-red-400 text-sm"
+        >
+          {erro}
+        </div>
+      )}
 
-      <Button type="submit" className="w-full mt-2">
-        Entrar
+      <Button type="submit" className="w-full mt-2" loading={enviando}>
+        {enviando ? 'Entrando...' : 'Entrar'}
       </Button>
 
       <div className="flex items-center justify-center gap-1.5 text-xs text-muted mt-1">

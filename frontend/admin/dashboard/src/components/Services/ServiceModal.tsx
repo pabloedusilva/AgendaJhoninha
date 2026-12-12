@@ -7,9 +7,10 @@ interface ServiceModalProps {
   editingService: Service | null
   onClose: () => void
   onSubmit: (data: ServiceFormData) => void
+  isSaving?: boolean
 }
 
-export default function ServiceModal({ isOpen, editingService, onClose, onSubmit }: ServiceModalProps) {
+export default function ServiceModal({ isOpen, editingService, onClose, onSubmit, isSaving = false }: ServiceModalProps) {
   if (!isOpen) return null
 
   return createPortal(
@@ -39,6 +40,7 @@ export default function ServiceModal({ isOpen, editingService, onClose, onSubmit
           onSubmit={onSubmit}
           onCancel={onClose}
           isEdit={!!editingService}
+          isSaving={isSaving}
         />
       </div>
     </div>,

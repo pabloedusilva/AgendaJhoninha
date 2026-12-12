@@ -1,92 +1,106 @@
-import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react'
-import { getMockNotifications } from '@barber/data/mockNotifications'
-import type { Booking } from '@barber/data/mockBookings'
-import type { AppNotification, NotificationKind } from '../types'
-import { createNotificationFromBooking } from '../utils/bookingNotifications'
-import { loadNotifications, saveNotifications } from '../utils/notifications.storage'
+import {
+  createContext,
+  ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+import type { AppNotification } from '../types'
+import { buscarNotificacoes, marcarComoLida } from '../services/notifications.api'
+import { mensagemDeErro } from '@barber/lib/api'
+import { useAuth } from '@barber/app/providers/AuthProvider'
 
 type NotificationsContextValue = {
   notifications: AppNotification[]
+  /** Quantidade de notificações não lidas (badge do sino). */
   count: number
-  add: (notification: Omit<AppNotification, 'id'>) => string
-  addFromBooking: (booking: Booking, kind: NotificationKind) => string
-  remove: (id: string) => void
-  clearAll: () => void
-  markRead: (id: string) => void
-  markAllRead: () => void
+  isLoading: boolean
+  error: string | null
+  refresh: () => Promise<void>
+  markRead: (id: string) => Promise<void>
+  markAllRead: () => Promise<void>
 }
 
 const NotificationsContext = createContext<NotificationsContextValue | null>(null)
 
-function newId(): string {
-  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return (crypto as any).randomUUID()
-  }
-  return `ntf_${Math.random().toString(36).slice(2)}_${Date.now()}`
-}
+const INTERVALO_ATUALIZACAO_MS = 60_000
 
+/**
+ * Notificações reais da API. Busca ao entrar no painel, atualiza a cada
+ * minuto e quando o painel de notificações é aberto (refresh).
+ * Nada é gravado em localStorage.
+ */
 export function NotificationsProvider({ children }: { children: ReactNode }) {
-  const [notifications, setNotifications] = useState<AppNotification[]>(() => loadNotifications())
+  const { administrador } = useAuth()
+  const [notifications, setNotifications] = useState<AppNotification[]>([])
+  const [isLoading, setIsLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const buscando = useRef(false)
 
-  // Seed inicial: se não houver nada salvo ainda, usa apenas o mock de notificações (arquivo removível).
-  useEffect(() => {
-    if (notifications.length > 0) return
-
-    const seeded = getMockNotifications()
-    setNotifications(seeded)
-    saveNotifications(seeded)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  const refresh = useCallback(async () => {
+    if (buscando.current) return
+    buscando.current = true
+    setIsLoading(true)
+    try {
+      setNotifications(await buscarNotificacoes())
+      setError(null)
+    } catch (erro) {
+      setError(mensagemDeErro(erro, 'Não foi possível carregar as notificações.'))
+    } finally {
+      buscando.current = false
+      setIsLoading(false)
+    }
   }, [])
 
   useEffect(() => {
-    saveNotifications(notifications)
-  }, [notifications])
+    if (!administrador) {
+      setNotifications([])
+      setError(null)
+      return
+    }
+    refresh()
+    const intervalo = setInterval(refresh, INTERVALO_ATUALIZACAO_MS)
+    return () => clearInterval(intervalo)
+  }, [administrador, refresh])
 
-  const add = useCallback((notification: Omit<AppNotification, 'id'>) => {
-    const id = newId()
-    setNotifications((prev) => [{ id, ...notification }, ...prev])
-    return id
-  }, [])
-
-  const addFromBooking = useCallback(
-    (booking: Booking, kind: NotificationKind) => {
-      return add(createNotificationFromBooking(booking, kind))
-    },
-    [add]
-  )
-
-  const remove = useCallback((id: string) => {
-    setNotifications((prev) => prev.filter((n) => n.id !== id))
-  }, [])
-
-  const clearAll = useCallback(() => {
-    setNotifications([])
-  }, [])
-
-  const markRead = useCallback((id: string) => {
+  const markRead = useCallback(async (id: string) => {
+    // Atualização otimista; se a API falhar, recarrega a lista real.
     setNotifications((prev) =>
-      prev.map((n) => (n.id === id ? { ...n, readAt: n.readAt ?? Date.now() } : n))
+      prev.map((n) => (n.id === id ? { ...n, readAt: n.readAt ?? Date.now() } : n)),
     )
-  }, [])
+    try {
+      await marcarComoLida(id)
+    } catch {
+      refresh()
+    }
+  }, [refresh])
 
-  const markAllRead = useCallback(() => {
-    const now = Date.now()
-    setNotifications((prev) => prev.map((n) => ({ ...n, readAt: n.readAt ?? now })))
-  }, [])
+  const markAllRead = useCallback(async () => {
+    const naoLidas = notifications.filter((n) => !n.readAt)
+    if (naoLidas.length === 0) return
+    const agora = Date.now()
+    setNotifications((prev) => prev.map((n) => ({ ...n, readAt: n.readAt ?? agora })))
+    try {
+      await Promise.all(naoLidas.map((n) => marcarComoLida(n.id)))
+    } catch {
+      refresh()
+    }
+  }, [notifications, refresh])
 
   const value = useMemo<NotificationsContextValue>(
     () => ({
       notifications,
-      count: notifications.length,
-      add,
-      addFromBooking,
-      remove,
-      clearAll,
+      count: notifications.filter((n) => !n.readAt).length,
+      isLoading,
+      error,
+      refresh,
       markRead,
-      markAllRead
+      markAllRead,
     }),
-    [notifications, add, addFromBooking, remove, clearAll, markRead, markAllRead]
+    [notifications, isLoading, error, refresh, markRead, markAllRead],
   )
 
   return <NotificationsContext.Provider value={value}>{children}</NotificationsContext.Provider>

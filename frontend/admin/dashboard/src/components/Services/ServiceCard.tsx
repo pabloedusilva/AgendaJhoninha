@@ -13,14 +13,24 @@ export default function ServiceCard({ service, onEdit, onDelete }: ServiceCardPr
   }
 
   return (
-    <div className="card card-hover group">
+    <div className={`card card-hover group ${service.active ? '' : 'opacity-60 grayscale'}`}>
       <ImageWithFallback
         src={service.image}
         alt={service.name}
         containerClassName="aspect-video mb-4 bg-surface"
         className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-300"
       />
-      <h3 className="text-xl font-semibold text-text mb-2">{service.name}</h3>
+      <div className="flex items-center justify-between gap-2 mb-2">
+        <h3 className="text-xl font-semibold text-text">{service.name}</h3>
+        {!service.active && (
+          <span className="px-2.5 py-1 rounded-full text-xs font-medium border bg-red-400/15 border-red-400/30 text-red-400">
+            Inativo
+          </span>
+        )}
+      </div>
+      {service.description && (
+        <p className="text-sm text-text-dim mb-2">{service.description}</p>
+      )}
       <div className="flex items-center justify-between mb-4">
         <span className="text-2xl font-bold text-gold">{formatCurrency(service.price)}</span>
         <span className="text-sm text-text-dim">{service.duration} min</span>

@@ -1,9 +1,17 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useCallback } from 'react'
 import { useNotification } from '../../contexts/NotificationContext'
-
-// TODO: Backend Integration
-// GET /api/settings/hours - Get working hours
-// PUT /api/settings/hours - Update working hours
+import {
+  criarBloqueio,
+  definirFuncionamento,
+  listarBarbeiros,
+  listarBloqueios,
+  mensagemDeErro,
+  obterFuncionamento,
+  removerBloqueio,
+  type BarbeiroApi,
+  type BloqueioApi,
+  type PeriodoFuncionamento,
+} from '../../lib/api'
 
 interface DaySchedule {
   enabled: boolean
@@ -23,14 +31,6 @@ interface WorkingHours {
   sunday: DaySchedule
 }
 
-const defaultSchedule: DaySchedule = {
-  enabled: true,
-  openTime: '08:00',
-  closeTime: '18:00',
-  breakStart: '12:00',
-  breakEnd: '14:00'
-}
-
 const dayNames = {
   monday: 'Segunda-feira',
   tuesday: 'Terça-feira',
@@ -41,42 +41,158 @@ const dayNames = {
   sunday: 'Domingo'
 }
 
+// Ordem de exibição da tela -> diaSemana da API (0 = domingo)
+const DIA_SEMANA: Record<keyof WorkingHours, number> = {
+  monday: 1,
+  tuesday: 2,
+  wednesday: 3,
+  thursday: 4,
+  friday: 5,
+  saturday: 6,
+  sunday: 0
+}
+
+const diaFechado = (): DaySchedule => ({
+  enabled: false,
+  openTime: '08:00',
+  closeTime: '18:00',
+  breakStart: '',
+  breakEnd: ''
+})
+
+const horariosVazios = (): WorkingHours => ({
+  monday: diaFechado(),
+  tuesday: diaFechado(),
+  wednesday: diaFechado(),
+  thursday: diaFechado(),
+  friday: diaFechado(),
+  saturday: diaFechado(),
+  sunday: diaFechado()
+})
+
+/**
+ * A API guarda períodos por dia (ex.: 08:00-12:00 e 14:00-20:00).
+ * A tela mostra abertura, pausa e fechamento: a pausa é o intervalo
+ * entre o primeiro e o segundo período do dia.
+ */
+function periodosParaTela(periodos: PeriodoFuncionamento[]): WorkingHours {
+  const resultado = horariosVazios()
+  ;(Object.keys(DIA_SEMANA) as (keyof WorkingHours)[]).forEach((dia) => {
+    const doDia = periodos
+      .filter((periodo) => periodo.diaSemana === DIA_SEMANA[dia])
+      .sort((a, b) => a.abre.localeCompare(b.abre))
+    if (doDia.length === 0) return
+    resultado[dia] = {
+      enabled: true,
+      openTime: doDia[0].abre,
+      closeTime: doDia[doDia.length - 1].fecha,
+      breakStart: doDia.length > 1 ? doDia[0].fecha : '',
+      breakEnd: doDia.length > 1 ? doDia[1].abre : ''
+    }
+  })
+  return resultado
+}
+
+function telaParaPeriodos(hours: WorkingHours): PeriodoFuncionamento[] {
+  const periodos: PeriodoFuncionamento[] = []
+  ;(Object.keys(DIA_SEMANA) as (keyof WorkingHours)[]).forEach((dia) => {
+    const schedule = hours[dia]
+    if (!schedule.enabled) return
+    const temPausa =
+      schedule.breakStart &&
+      schedule.breakEnd &&
+      schedule.breakStart > schedule.openTime &&
+      schedule.breakEnd > schedule.breakStart &&
+      schedule.breakEnd < schedule.closeTime
+    if (temPausa) {
+      periodos.push({
+        diaSemana: DIA_SEMANA[dia],
+        abre: schedule.openTime,
+        fecha: schedule.breakStart
+      })
+      periodos.push({
+        diaSemana: DIA_SEMANA[dia],
+        abre: schedule.breakEnd,
+        fecha: schedule.closeTime
+      })
+    } else {
+      periodos.push({
+        diaSemana: DIA_SEMANA[dia],
+        abre: schedule.openTime,
+        fecha: schedule.closeTime
+      })
+    }
+  })
+  return periodos
+}
+
 export default function WorkingHours() {
   const { showSuccess, showError } = useNotification()
-  const [hours, setHours] = useState<WorkingHours>({
-    monday: defaultSchedule,
-    tuesday: defaultSchedule,
-    wednesday: defaultSchedule,
-    thursday: defaultSchedule,
-    friday: defaultSchedule,
-    saturday: { ...defaultSchedule, closeTime: '17:00' },
-    sunday: { enabled: false, openTime: '', closeTime: '', breakStart: '', breakEnd: '' }
-  })
+  const [barbeiros, setBarbeiros] = useState<BarbeiroApi[]>([])
+  const [barbeiroId, setBarbeiroId] = useState('')
+  const [hours, setHours] = useState<WorkingHours>(horariosVazios)
   const [isLoading, setIsLoading] = useState(true)
+  const [erro, setErro] = useState<string | null>(null)
   const [isSaving, setIsSaving] = useState(false)
 
-  useEffect(() => {
-    document.title = 'Agenda Jhoninha | Horários de Funcionamento';
-    loadHours()
-  }, [])
+  // Bloqueios de agenda
+  const [bloqueios, setBloqueios] = useState<BloqueioApi[]>([])
+  const [salvandoBloqueio, setSalvandoBloqueio] = useState(false)
+  const [formBloqueio, setFormBloqueio] = useState({
+    barbeiroId: '',
+    data: '',
+    horaInicio: '',
+    horaFim: '',
+    motivo: ''
+  })
 
-  const loadHours = () => {
-    setIsLoading(true)
+  const loadBloqueios = useCallback(async () => {
     try {
-      const hoursRaw = localStorage.getItem('barbershop_hours')
-      if (hoursRaw) {
-        setHours(JSON.parse(hoursRaw))
-      } else {
-        localStorage.setItem('barbershop_hours', JSON.stringify(hours))
-      }
+      setBloqueios(await listarBloqueios())
     } catch (error) {
-      console.error('Error loading hours:', error)
+      showError('Erro ao carregar bloqueios', mensagemDeErro(error))
+    }
+  }, [showError])
+
+  const loadHours = useCallback(async (id: string) => {
+    setIsLoading(true)
+    setErro(null)
+    try {
+      setHours(periodosParaTela(await obterFuncionamento(id)))
+    } catch (error) {
+      setErro(mensagemDeErro(error, 'Não foi possível carregar os horários.'))
     } finally {
       setIsLoading(false)
     }
+  }, [])
+
+  useEffect(() => {
+    document.title = 'Agenda Jhoninha | Horários de Funcionamento'
+    ;(async () => {
+      try {
+        const lista = await listarBarbeiros()
+        setBarbeiros(lista)
+        const primeiroAtivo = lista.find((b) => b.ativo) ?? lista[0]
+        if (primeiroAtivo) {
+          setBarbeiroId(primeiroAtivo.id)
+          await loadHours(primeiroAtivo.id)
+        } else {
+          setIsLoading(false)
+        }
+      } catch (error) {
+        setErro(mensagemDeErro(error, 'Não foi possível carregar os profissionais.'))
+        setIsLoading(false)
+      }
+    })()
+    loadBloqueios()
+  }, [loadHours, loadBloqueios])
+
+  const handleBarbeiroChange = (id: string) => {
+    setBarbeiroId(id)
+    loadHours(id)
   }
 
-  const updateDay = (day: keyof WorkingHours, field: keyof DaySchedule, value: any) => {
+  const updateDay = (day: keyof WorkingHours, field: keyof DaySchedule, value: string | boolean) => {
     setHours({
       ...hours,
       [day]: {
@@ -86,20 +202,61 @@ export default function WorkingHours() {
     })
   }
 
-  const handleSave = () => {
+  const handleSave = async () => {
+    if (!barbeiroId) return
     setIsSaving(true)
     try {
-      localStorage.setItem('barbershop_hours', JSON.stringify(hours))
-      setTimeout(() => {
-        setIsSaving(false)
-        showSuccess('Horários salvos!', 'As configurações foram atualizadas com sucesso.')
-      }, 500)
+      const periodos = await definirFuncionamento(barbeiroId, telaParaPeriodos(hours))
+      setHours(periodosParaTela(periodos))
+      showSuccess('Horários salvos!', 'As configurações foram atualizadas com sucesso.')
     } catch (error) {
-      console.error('Error saving hours:', error)
+      showError('Erro ao salvar', mensagemDeErro(error))
+    } finally {
       setIsSaving(false)
-      showError('Erro ao salvar', 'Não foi possível salvar os horários. Tente novamente.')
     }
   }
+
+  const handleCriarBloqueio = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSalvandoBloqueio(true)
+    try {
+      await criarBloqueio({
+        barbeiroId: formBloqueio.barbeiroId || undefined,
+        data: formBloqueio.data,
+        horaInicio: formBloqueio.horaInicio,
+        horaFim: formBloqueio.horaFim,
+        motivo: formBloqueio.motivo.trim() || undefined
+      })
+      setFormBloqueio({ barbeiroId: '', data: '', horaInicio: '', horaFim: '', motivo: '' })
+      await loadBloqueios()
+      showSuccess('Bloqueio criado!', 'O horário não estará disponível para agendamento.')
+    } catch (error) {
+      showError('Erro ao criar bloqueio', mensagemDeErro(error))
+    } finally {
+      setSalvandoBloqueio(false)
+    }
+  }
+
+  const handleRemoverBloqueio = async (id: string) => {
+    try {
+      await removerBloqueio(id)
+      setBloqueios((prev) => prev.filter((bloqueio) => bloqueio.id !== id))
+      showSuccess('Bloqueio removido!', 'O horário voltou a ficar disponível.')
+    } catch (error) {
+      showError('Erro ao remover bloqueio', mensagemDeErro(error))
+    }
+  }
+
+  const formatarDataBloqueio = (data: string) => {
+    const [ano, mes, dia] = data.split('-').map(Number)
+    return new Date(ano, mes - 1, dia).toLocaleDateString('pt-BR', {
+      weekday: 'short',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric'
+    })
+  }
+
 
   if (isLoading) {
     return (
@@ -115,10 +272,47 @@ export default function WorkingHours() {
   return (
     <div className="grid gap-8">
       {/* Header */}
-      <div className="animate-fade-in">
-        <h1 className="font-display text-4xl md:text-5xl text-gold mb-2">Horários de Funcionamento</h1>
-        <p className="text-text-dim">Configure os horários de atendimento da sua barbearia</p>
+      <div className="animate-fade-in flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div>
+          <h1 className="font-display text-4xl md:text-5xl text-gold mb-2">Horários de Funcionamento</h1>
+          <p className="text-text-dim">Configure os horários de atendimento de cada profissional</p>
+        </div>
+        {barbeiros.length > 0 && (
+          <select
+            value={barbeiroId}
+            onChange={(e) => handleBarbeiroChange(e.target.value)}
+            className="px-4 py-2.5 bg-surface border border-border rounded-full text-text focus:outline-none focus:border-gold transition-colors"
+            aria-label="Profissional"
+          >
+            {barbeiros.map((barbeiro) => (
+              <option key={barbeiro.id} value={barbeiro.id}>
+                {barbeiro.nome}{barbeiro.ativo ? '' : ' (inativo)'}
+              </option>
+            ))}
+          </select>
+        )}
       </div>
+
+      {erro && (
+        <div className="card text-center py-8">
+          <p className="text-text font-semibold mb-2">Erro ao carregar horários</p>
+          <p className="text-text-dim mb-6">{erro}</p>
+          <button
+            onClick={() => barbeiroId && loadHours(barbeiroId)}
+            className="btn btn-primary"
+          >
+            Tentar novamente
+          </button>
+        </div>
+      )}
+
+      {barbeiros.length === 0 && !erro && (
+        <div className="card text-center py-12">
+          <p className="text-text-dim">
+            Cadastre um profissional na tela de Profissionais para configurar os horários.
+          </p>
+        </div>
+      )}
 
       {/* Days Schedule */}
       <div className="grid gap-4 animate-fade-in-delayed">
@@ -187,11 +381,121 @@ export default function WorkingHours() {
       <div className="flex justify-end">
         <button
           onClick={handleSave}
-          disabled={isSaving}
+          disabled={isSaving || !barbeiroId}
           className="btn btn-primary min-w-[200px]"
         >
           {isSaving ? 'Salvando...' : 'Salvar Alterações'}
         </button>
+      </div>
+
+      {/* Bloqueios de agenda */}
+      <div className="animate-fade-in-delayed">
+        <h2 className="text-2xl font-bold text-text mb-2">Bloqueios de Agenda</h2>
+        <p className="text-sm text-text-dim mb-6">
+          Bloqueie horários específicos (folga, compromisso, manutenção). Sem profissional
+          selecionado, o bloqueio vale para toda a barbearia.
+        </p>
+
+        <form onSubmit={handleCriarBloqueio} className="card mb-6">
+          <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-text mb-2">Profissional</label>
+              <select
+                value={formBloqueio.barbeiroId}
+                onChange={(e) => setFormBloqueio({ ...formBloqueio, barbeiroId: e.target.value })}
+                className="w-full px-4 py-3 bg-surface border border-border rounded-xl text-text focus:outline-none focus:border-gold transition-colors"
+              >
+                <option value="">Toda a barbearia</option>
+                {barbeiros.map((barbeiro) => (
+                  <option key={barbeiro.id} value={barbeiro.id}>
+                    {barbeiro.nome}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-text mb-2">Data</label>
+              <input
+                type="date"
+                value={formBloqueio.data}
+                onChange={(e) => setFormBloqueio({ ...formBloqueio, data: e.target.value })}
+                className="w-full px-4 py-3 bg-surface border border-border rounded-xl text-text focus:outline-none focus:border-gold transition-colors"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-text mb-2">Motivo (opcional)</label>
+              <input
+                type="text"
+                value={formBloqueio.motivo}
+                onChange={(e) => setFormBloqueio({ ...formBloqueio, motivo: e.target.value })}
+                className="w-full px-4 py-3 bg-surface border border-border rounded-xl text-text placeholder:text-muted focus:outline-none focus:border-gold transition-colors"
+                placeholder="Ex: Folga"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-text mb-2">Início</label>
+              <input
+                type="time"
+                value={formBloqueio.horaInicio}
+                onChange={(e) => setFormBloqueio({ ...formBloqueio, horaInicio: e.target.value })}
+                className="w-full px-4 py-3 bg-surface border border-border rounded-xl text-text focus:outline-none focus:border-gold transition-colors"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-text mb-2">Fim</label>
+              <input
+                type="time"
+                value={formBloqueio.horaFim}
+                onChange={(e) => setFormBloqueio({ ...formBloqueio, horaFim: e.target.value })}
+                className="w-full px-4 py-3 bg-surface border border-border rounded-xl text-text focus:outline-none focus:border-gold transition-colors"
+                required
+              />
+            </div>
+            <div className="flex items-end">
+              <button
+                type="submit"
+                disabled={salvandoBloqueio}
+                className="btn btn-primary w-full"
+              >
+                {salvandoBloqueio ? 'Bloqueando...' : 'Bloquear Horário'}
+              </button>
+            </div>
+          </div>
+        </form>
+
+        {bloqueios.length === 0 ? (
+          <div className="card text-center py-8">
+            <p className="text-text-dim">Nenhum bloqueio futuro cadastrado</p>
+          </div>
+        ) : (
+          <div className="grid gap-3">
+            {bloqueios.map((bloqueio) => (
+              <div
+                key={bloqueio.id}
+                className="card flex items-center justify-between gap-4"
+              >
+                <div>
+                  <p className="text-text font-medium capitalize">
+                    {formatarDataBloqueio(bloqueio.data)} • {bloqueio.horaInicio} às{' '}
+                    {bloqueio.horaFim}
+                  </p>
+                  <p className="text-sm text-text-dim">
+                    {bloqueio.barbeiroNome ?? 'Toda a barbearia'}
+                    {bloqueio.motivo ? ` • ${bloqueio.motivo}` : ''}
+                  </p>
+                </div>
+                <button
+                  onClick={() => handleRemoverBloqueio(bloqueio.id)}
+                  className="btn btn-outline text-red-400 border-red-500/20 hover:bg-red-500/10 whitespace-nowrap"
+                >
+                  Remover
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   )

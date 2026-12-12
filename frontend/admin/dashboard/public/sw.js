@@ -1,5 +1,5 @@
 // Service Worker - Barber App
-const CACHE_NAME = 'barber-app-v2'
+const CACHE_NAME = 'barber-app-v3'
 
 const ESSENTIAL_ASSETS = [
   '/',
@@ -30,6 +30,9 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const { request } = event
   if (request.method !== 'GET' || !request.url.startsWith('http')) return
+
+  // Nunca cachear respostas da API (dados autenticados e sempre atuais)
+  if (new URL(request.url).pathname.startsWith('/api/')) return
 
   if (request.mode === 'navigate') {
     event.respondWith(

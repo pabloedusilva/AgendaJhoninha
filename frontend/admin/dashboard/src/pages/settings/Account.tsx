@@ -1,31 +1,19 @@
 import { useState, useEffect } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Eye, EyeOff, Lock, User, Edit3, Save } from 'lucide-react'
 import { useNotification } from '../../contexts/NotificationContext'
-
-// TODO: Backend Integration
-// GET /api/user/account - Get user account data
-// PUT /api/user/account/username - Update username
-// PUT /api/user/account/password - Update password
-
-interface AccountData {
-  username: string
-  password: string
-}
+import { useAuth } from '../../app/providers/AuthProvider'
+import { mensagemDeErro, trocarSenha } from '../../lib/api'
 
 export default function Account() {
   const { showSuccess, showError } = useNotification()
-  const [accountData, setAccountData] = useState<AccountData>({
-    username: 'jhoninha_admin',
-    password: 'senhaSegura123'
-  })
+  const { administrador, encerrarSessaoLocal } = useAuth()
+  const navigate = useNavigate()
 
-  const [isEditingUsername, setIsEditingUsername] = useState(false)
   const [isEditingPassword, setIsEditingPassword] = useState(false)
-  const [showPassword, setShowPassword] = useState(false)
   const [showNewPassword, setShowNewPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
 
-  const [tempUsername, setTempUsername] = useState(accountData.username)
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -35,73 +23,7 @@ export default function Account() {
 
   useEffect(() => {
     document.title = 'Agenda Jhoninha | Minha Conta'
-    loadAccountData()
   }, [])
-
-  const loadAccountData = () => {
-    // TODO: Fetch from backend
-    // GET /api/user/account
-    try {
-      const savedData = localStorage.getItem('user_account')
-      if (savedData) {
-        const data = JSON.parse(savedData)
-        setAccountData(data)
-        setTempUsername(data.username)
-      }
-    } catch (error) {
-      console.error('Error loading account data:', error)
-    }
-  }
-
-  const togglePasswordVisibility = () => {
-    setShowPassword(!showPassword)
-  }
-
-  const handleUsernameEdit = () => {
-    setTempUsername(accountData.username)
-    setIsEditingUsername(true)
-    setMessage(null)
-  }
-
-  const handleUsernameSave = async () => {
-    if (!tempUsername.trim()) {
-      showError('Campo vazio', 'Nome de usuário não pode estar vazio')
-      return
-    }
-
-    if (tempUsername === accountData.username) {
-      setIsEditingUsername(false)
-      return
-    }
-
-    setIsSaving(true)
-
-    try {
-      // TODO: Backend Integration
-      // PUT /api/user/account/username
-      // Body: { username: tempUsername, currentPassword }
-      await new Promise(resolve => setTimeout(resolve, 800))
-
-      const updatedData = { ...accountData, username: tempUsername }
-      setAccountData(updatedData)
-      localStorage.setItem('user_account', JSON.stringify(updatedData))
-      localStorage.setItem('barber_username', tempUsername)
-
-      showSuccess('Usuário atualizado!', 'Nome de usuário alterado com sucesso.')
-      setIsEditingUsername(false)
-    } catch (error) {
-      console.error('Error updating username:', error)
-      showError('Erro ao atualizar', 'Não foi possível atualizar o nome de usuário.')
-    } finally {
-      setIsSaving(false)
-    }
-  }
-
-  const handleUsernameCancel = () => {
-    setTempUsername(accountData.username)
-    setIsEditingUsername(false)
-    setMessage(null)
-  }
 
   const handlePasswordEdit = () => {
     setCurrentPassword('')
@@ -122,32 +44,24 @@ export default function Account() {
       return
     }
 
-    if (newPassword.length < 6) {
-      showError('Senha muito curta', 'A nova senha deve ter no mínimo 6 caracteres')
+    if (newPassword.length < 10) {
+      showError('Senha muito curta', 'A nova senha deve ter no mínimo 10 caracteres')
       return
     }
 
     setIsSaving(true)
 
     try {
-      // TODO: Backend Integration
-      // PUT /api/user/account/password
-      // Body: { currentPassword, newPassword }
-      // Backend deve validar currentPassword antes de atualizar
-      await new Promise(resolve => setTimeout(resolve, 800))
-
-      const updatedData = { ...accountData, password: newPassword }
-      setAccountData(updatedData)
-      localStorage.setItem('user_account', JSON.stringify(updatedData))
-
-      showSuccess('Senha atualizada!', 'Sua senha foi alterada com sucesso.')
-      setIsEditingPassword(false)
-      setCurrentPassword('')
-      setNewPassword('')
-      setConfirmPassword('')
+      await trocarSenha(currentPassword, newPassword)
+      showSuccess(
+        'Senha atualizada!',
+        'Por segurança, todas as sessões foram encerradas. Entre novamente.'
+      )
+      // O backend encerra as sessões ao trocar a senha.
+      encerrarSessaoLocal()
+      navigate('/login', { replace: true })
     } catch (error) {
-      console.error('Error updating password:', error)
-      showError('Senha incorreta', 'A senha atual está incorreta')
+      showError('Erro ao atualizar', mensagemDeErro(error))
     } finally {
       setIsSaving(false)
     }
@@ -163,7 +77,6 @@ export default function Account() {
     setMessage(null)
   }
 
-  const maskValue = (value: string) => '•'.repeat(value.length)
 
   return (
     <div className="grid gap-8">
@@ -189,7 +102,7 @@ export default function Account() {
       )}
 
       <div className="grid gap-6 animate-fade-in-delayed">
-        {/* Nome de Usuário */}
+        {/* Nome de Usuário (somente leitura: a API não permite trocar) */}
         <div className="card">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-3">
@@ -201,66 +114,18 @@ export default function Account() {
                 <p className="text-xs text-text-dim">Usado para fazer login</p>
               </div>
             </div>
-
-            {!isEditingUsername && (
-              <button
-                onClick={handleUsernameEdit}
-                className="flex items-center gap-2 px-4 py-2 rounded-full text-gold hover:bg-gold/10 transition-all hover:-translate-y-px"
-              >
-                <Edit3 className="w-4 h-4" />
-                <span className="text-sm font-medium">Editar</span>
-              </button>
-            )}
           </div>
 
-          {isEditingUsername ? (
-            <div className="grid gap-3">
-              <input
-                type="text"
-                value={tempUsername}
-                onChange={(e) => setTempUsername(e.target.value)}
-                placeholder="Digite o novo nome de usuário"
-                className="w-full px-4 py-3 bg-surface border border-border rounded-2xl text-text placeholder:text-muted focus:outline-none focus:border-gold transition-colors"
-                autoFocus
-              />
-
-              <div className="flex gap-3">
-                <button
-                  onClick={handleUsernameSave}
-                  disabled={isSaving}
-                  className="btn btn-primary flex-1"
-                >
-                  {isSaving ? (
-                    <>
-                      <div className="w-4 h-4 border-2 border-[#1b1408] border-t-transparent rounded-full animate-spin" />
-                      <span>Salvando...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Save className="w-4 h-4" />
-                      <span>Salvar</span>
-                    </>
-                  )}
-                </button>
-
-                <button
-                  onClick={handleUsernameCancel}
-                  disabled={isSaving}
-                  className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-full border border-red-500/30 text-red-400 font-semibold hover:border-red-500/50 hover:bg-red-500/5 transition-all hover:-translate-y-px disabled:opacity-50"
-                >
-                  Cancelar
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="relative">
-              <input
-                type="text"
-                value={accountData.username}
-                readOnly
-                className="w-full px-4 py-3 bg-surface border border-border rounded-2xl text-text focus:outline-none cursor-default"
-              />
-            </div>
+          <div className="relative">
+            <input
+              type="text"
+              value={administrador?.usuario ?? ''}
+              readOnly
+              className="w-full px-4 py-3 bg-surface border border-border rounded-2xl text-text focus:outline-none cursor-default"
+            />
+          </div>
+          {administrador?.nome && (
+            <p className="text-xs text-text-dim mt-2">{administrador.nome}</p>
           )}
         </div>
 
@@ -279,14 +144,6 @@ export default function Account() {
 
             {!isEditingPassword && (
               <div className="flex items-center gap-2">
-                <button
-                  onClick={togglePasswordVisibility}
-                  className="w-10 h-10 rounded-full flex items-center justify-center text-text-dim hover:bg-surface hover:text-text transition-all hover:-translate-y-px"
-                  aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
-                >
-                  {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                </button>
-
                 <button
                   onClick={handlePasswordEdit}
                   className="flex items-center gap-2 px-4 py-2 rounded-full text-gold hover:bg-gold/10 transition-all hover:-translate-y-px"
@@ -320,7 +177,7 @@ export default function Account() {
                   type={showNewPassword ? 'text' : 'password'}
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Digite a nova senha"
+                  placeholder="Mínimo de 10 caracteres"
                   className="w-full px-4 py-3 pr-12 bg-surface border border-border rounded-2xl text-text placeholder:text-muted focus:outline-none focus:border-gold transition-colors"
                 />
                 <button
@@ -383,8 +240,9 @@ export default function Account() {
             <div className="relative">
               <input
                 type="text"
-                value={showPassword ? accountData.password : maskValue(accountData.password)}
+                value="••••••••••"
                 readOnly
+                aria-label="Senha atual (oculta)"
                 className="w-full px-4 py-3 bg-surface border border-border rounded-2xl text-text focus:outline-none cursor-default font-mono"
               />
             </div>
@@ -402,7 +260,7 @@ export default function Account() {
             <div className="text-sm text-blue-400">
               <p className="font-medium mb-1">Dicas de Segurança</p>
               <ul className="space-y-1 text-blue-400/80">
-                <li>• Use uma senha forte com letras, números e símbolos</li>
+                <li>• Use uma senha forte, com pelo menos 10 caracteres</li>
                 <li>• Nunca compartilhe suas credenciais com terceiros</li>
                 <li>• Altere sua senha regularmente</li>
               </ul>

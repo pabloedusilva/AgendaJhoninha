@@ -8,14 +8,17 @@ interface ServiceFormProps {
   onSubmit: (data: ServiceFormData) => void
   onCancel: () => void
   isEdit?: boolean
+  isSaving?: boolean
 }
 
-export default function ServiceForm({ initialData, onSubmit, onCancel, isEdit = false }: ServiceFormProps) {
+export default function ServiceForm({ initialData, onSubmit, onCancel, isEdit = false, isSaving = false }: ServiceFormProps) {
   const [formData, setFormData] = useState<ServiceFormData>({
     name: initialData?.name || '',
+    description: initialData?.description || '',
     price: initialData?.price?.toString() || '',
     duration: initialData?.duration?.toString() || '',
-    image: initialData?.image || SERVICE_IMAGES[0]
+    image: initialData?.image || SERVICE_IMAGES[0],
+    active: initialData?.active ?? true
   })
   const [showImageGallery, setShowImageGallery] = useState(false)
 
@@ -53,6 +56,17 @@ export default function ServiceForm({ initialData, onSubmit, onCancel, isEdit = 
             />
           </div>
 
+          <div className="md:col-span-2">
+            <label className="block text-sm font-medium text-text mb-2">Descrição (opcional)</label>
+            <input
+              type="text"
+              value={formData.description}
+              onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+              className="w-full px-4 py-3 bg-surface border border-border rounded-xl text-text placeholder:text-muted focus:outline-none focus:border-gold transition-colors"
+              placeholder="Ex: Corte na máquina e tesoura, com acabamento"
+            />
+          </div>
+
           <div>
             <label className="block text-sm font-medium text-text mb-2">Duração (minutos)</label>
             <input
@@ -63,6 +77,17 @@ export default function ServiceForm({ initialData, onSubmit, onCancel, isEdit = 
               placeholder="30"
               required
             />
+          </div>
+          <div className="flex items-end pb-1">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                className="w-5 h-5 rounded border-border bg-surface text-gold focus:ring-2 focus:ring-gold/60"
+                checked={formData.active}
+                onChange={(e) => setFormData({ ...formData, active: e.target.checked })}
+              />
+              <span className="text-sm text-text">Serviço ativo</span>
+            </label>
           </div>
         </div>
 
@@ -122,11 +147,12 @@ export default function ServiceForm({ initialData, onSubmit, onCancel, isEdit = 
           type="button"
           onClick={onCancel}
           className="btn btn-outline flex-1"
+          disabled={isSaving}
         >
           Cancelar
         </button>
-        <button type="submit" className="btn btn-primary flex-1">
-          {isEdit ? 'Salvar Alterações' : 'Criar Serviço'}
+        <button type="submit" className="btn btn-primary flex-1" disabled={isSaving}>
+          {isSaving ? 'Salvando...' : isEdit ? 'Salvar Alterações' : 'Criar Serviço'}
         </button>
       </div>
     </form>
