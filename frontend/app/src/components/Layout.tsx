@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react'
-import { handleImageError } from '../utils/imageHelpers'
 
 export default function Layout({ children }: { children: ReactNode }) {
   return (

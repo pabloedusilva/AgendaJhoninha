@@ -1,14 +1,8 @@
 import React, { createContext, useContext, useMemo, useReducer } from 'react'
-
-export type Professional = {
-  id: string
-  name: string
-  specialty?: string
-  image?: string
-}
+import type { Barbeiro } from '@/servicos/api'
 
 export type BookingState = {
-  professional?: Professional
+  professional?: Barbeiro
   serviceId?: string
   date?: string // ISO date YYYY-MM-DD
   time?: string // HH:mm
@@ -19,7 +13,7 @@ export type BookingState = {
 const initialState: BookingState = {}
 
 type Action =
-  | { type: 'setProfessional'; professional: Professional }
+  | { type: 'setProfessional'; professional: Barbeiro }
   | { type: 'setService'; serviceId: string }
   | { type: 'setDate'; date: string }
   | { type: 'setTime'; time: string }
@@ -30,11 +24,12 @@ type Action =
 function reducer(state: BookingState, action: Action): BookingState {
   switch (action.type) {
     case 'setProfessional':
-      return { ...state, professional: action.professional }
+      // Trocar de profissional ou de serviço muda a disponibilidade: limpa o horário
+      return { ...state, professional: action.professional, time: undefined }
     case 'setDate':
       return { ...state, date: action.date, time: undefined }
     case 'setService':
-      return { ...state, serviceId: action.serviceId }
+      return { ...state, serviceId: action.serviceId, time: undefined }
     case 'setTime':
       return { ...state, time: action.time }
     case 'setFullName':

@@ -5,9 +5,18 @@ import Stepper from '@components/Stepper'
 import Card from '@components/ui/Card'
 import Button from '@components/ui/Button'
 import Input from '@components/ui/Input'
-import { professionals, services, generateTimeSlots } from '@data/availability'
 import ProfessionalsCarousel from '@components/ProfessionalsCarousel'
-import { handleImageError } from '../utils/imageHelpers'
+import { getImageSrc, handleImageError } from '../utils/imageHelpers'
+import {
+  ErroApi,
+  buscarBarbeiros,
+  buscarDisponibilidade,
+  buscarServicos,
+  criarAgendamento,
+  type Barbeiro,
+  type HorarioDisponibilidade,
+  type Servico,
+} from '@/servicos/api'
 
 const steps = [
   { id: 'pro', label: 'Profissional' },
@@ -22,6 +31,19 @@ export default function BookingPage() {
   const [active, setActive] = useState(0)
   const [viewMode, setViewMode] = useState<'weekly' | 'monthly'>('weekly')
   const [success, setSuccess] = useState(false)
+  // Catálogo vindo da API (profissionais e serviços)
+  const [professionals, setProfessionals] = useState<Barbeiro[]>([])
+  const [services, setServices] = useState<Servico[]>([])
+  const [carregandoCatalogo, setCarregandoCatalogo] = useState(true)
+  const [erroCatalogo, setErroCatalogo] = useState<string | null>(null)
+  const [tentativaCatalogo, setTentativaCatalogo] = useState(0)
+  // Grade de horários do dia escolhido, vinda da API
+  const [horarios, setHorarios] = useState<HorarioDisponibilidade[]>([])
+  const [carregandoHorarios, setCarregandoHorarios] = useState(false)
+  const [erroHorarios, setErroHorarios] = useState<string | null>(null)
+  const [tentativaHorarios, setTentativaHorarios] = useState(0)
+  const [confirmando, setConfirmando] = useState(false)
+  const [erroConfirmacao, setErroConfirmacao] = useState<string | null>(null)
   const navigate = useNavigate()
   const today = useMemo(() => {
     const d = new Date()
@@ -73,18 +95,15 @@ export default function BookingPage() {
   const visibleDates = useMemo(() => {
     if (viewMode === 'weekly') {
       const base = parseISO(anchorDate)
-      const arr: { iso: string; date: Date; hasSlots: boolean; isPast: boolean }[] = []
+      const arr: { iso: string; date: Date; isPast: boolean }[] = []
       for (let i = 0; i < 7; i++) {
         const d = addDays(base, i)
-        const iso = localISO(d)
-        const hasSlots = state.serviceId ? generateTimeSlots(iso, services.find(s => s.id === state.serviceId)?.duration || 30).length > 0 : true
-        const isPast = isPastDay(d, today)
-        arr.push({ iso, date: d, hasSlots, isPast })
+        arr.push({ iso: localISO(d), date: d, isPast: isPastDay(d, today) })
       }
       return arr
     }
     return []
-  }, [anchorDate, viewMode, state.serviceId, today])
+  }, [anchorDate, viewMode, today])
 
   function buildMonthMatrix(anchorISO: string) {
     const base = parseISO(anchorISO)
@@ -135,6 +154,55 @@ export default function BookingPage() {
     }
   }
 
+  // Profissionais e serviços reais da API
+  useEffect(() => {
+    let ativo = true
+    setCarregandoCatalogo(true)
+    setErroCatalogo(null)
+    Promise.all([buscarBarbeiros(), buscarServicos()])
+      .then(([barbeiros, servicos]) => {
+        if (!ativo) return
+        setProfessionals(barbeiros)
+        setServices(servicos)
+      })
+      .catch((erro: Error) => {
+        if (ativo) setErroCatalogo(erro.message)
+      })
+      .finally(() => {
+        if (ativo) setCarregandoCatalogo(false)
+      })
+    return () => {
+      ativo = false
+    }
+  }, [tentativaCatalogo])
+
+  // Disponibilidade real: ocupados e horários passados já vêm marcados.
+  // A grade anterior fica visível (desabilitada) enquanto a nova carrega,
+  // para o layout não pular a cada troca de data.
+  useEffect(() => {
+    if (!state.professional || !state.serviceId || !state.date) {
+      setHorarios([])
+      setErroHorarios(null)
+      return
+    }
+    let ativo = true
+    setCarregandoHorarios(true)
+    setErroHorarios(null)
+    buscarDisponibilidade(state.professional.id, state.serviceId, state.date)
+      .then((disponibilidade) => {
+        if (ativo) setHorarios(disponibilidade.horarios)
+      })
+      .catch((erro: Error) => {
+        if (ativo) setErroHorarios(erro.message)
+      })
+      .finally(() => {
+        if (ativo) setCarregandoHorarios(false)
+      })
+    return () => {
+      ativo = false
+    }
+  }, [state.professional, state.serviceId, state.date, tentativaHorarios])
+
   useEffect(() => {
     if (!state.fullName) {
       const storedName = localStorage.getItem('clientName')
@@ -173,43 +241,41 @@ export default function BookingPage() {
   const next = () => setActive((a: number) => Math.min(a + 1, steps.length - 1))
   const prev = () => setActive((a: number) => Math.max(a - 1, 0))
 
-  const confirmBooking = () => {
-    // TODO: Replace with actual API call when backend is ready
-    // Save booking to localStorage temporarily
-    
-    // Generate booking ID in format agd_YYYYMMDD_XXX
-    const dateObj = new Date(state.date || '')
-    const year = dateObj.getFullYear()
-    const month = String(dateObj.getMonth() + 1).padStart(2, '0')
-    const day = String(dateObj.getDate()).padStart(2, '0')
-    const dateStr = `${year}${month}${day}`
-    
-    const existingBookings = JSON.parse(localStorage.getItem('userBookings') || '[]')
-    const bookingsForDate = existingBookings.filter((b: any) => {
-      const bookingDate = new Date(b.date)
-      const bookingDateStr = `${bookingDate.getFullYear()}${String(bookingDate.getMonth() + 1).padStart(2, '0')}${String(bookingDate.getDate()).padStart(2, '0')}`
-      return bookingDateStr === dateStr
-    })
-    
-    const sequence = String(bookingsForDate.length + 1).padStart(3, '0')
-    const bookingId = `agd_${dateStr}_${sequence}`
-    
-    const newBooking = {
-      id: bookingId,
-      professionalName: state.professional?.name || '',
-      serviceName: services.find(s => s.id === state.serviceId)?.name || '',
-      date: state.date || '',
-      time: state.time || '',
-      status: 'scheduled' as const,
-      clientName: state.fullName || '',
-      clientPhone: state.phone || '',
-      price: services.find(s => s.id === state.serviceId)?.price || 0,
-      createdAt: new Date().toISOString()
+  const confirmBooking = async () => {
+    if (!state.professional || !state.serviceId || !state.date || !state.time || confirmando) return
+
+    const clienteNome = (state.fullName ?? localStorage.getItem('clientName') ?? '').trim()
+    const clienteTelefone = (state.phone ?? localStorage.getItem('clientPhone') ?? '').replace(/\D/g, '')
+
+    setConfirmando(true)
+    setErroConfirmacao(null)
+    try {
+      await criarAgendamento({
+        barbeiroId: state.professional.id,
+        servicoId: state.serviceId,
+        data: state.date,
+        hora: state.time,
+        clienteNome,
+        clienteTelefone,
+      })
+      // Guarda só a identidade do cliente para as próximas visitas
+      localStorage.setItem('clientName', clienteNome)
+      localStorage.setItem('clientPhone', clienteTelefone)
+      setSuccess(true)
+    } catch (erro) {
+      const mensagem = erro instanceof Error ? erro.message : 'Não foi possível confirmar o agendamento.'
+      if (erro instanceof ErroApi && erro.status === 409) {
+        // Alguém pegou o horário: volta para a grade atualizada e pede outro
+        setErroConfirmacao(`${mensagem} Escolha outro horário.`)
+        dispatch({ type: 'setTime', time: '' })
+        setTentativaHorarios((n) => n + 1)
+        setActive(2)
+      } else {
+        setErroConfirmacao(mensagem)
+      }
+    } finally {
+      setConfirmando(false)
     }
-    
-    localStorage.setItem('userBookings', JSON.stringify([newBooking, ...existingBookings]))
-    
-    setSuccess(true)
   }
 
   const handleCloseModal = () => {
@@ -227,6 +293,21 @@ export default function BookingPage() {
     setSuccess(false)
     navigate('/agendamentos')
   }
+
+  const estadoCatalogo = (rotulo: string) =>
+    carregandoCatalogo ? (
+      <p className="text-text/70 text-sm">Carregando {rotulo}…</p>
+    ) : erroCatalogo ? (
+      <div className="grid gap-2 justify-items-start">
+        <p className="text-red-400 text-sm" role="alert">{erroCatalogo}</p>
+        <button
+          onClick={() => setTentativaCatalogo((n) => n + 1)}
+          className="px-3 py-1.5 rounded-lg border border-border bg-surface text-text text-xs font-medium hover:border-gold/50 transition"
+        >
+          Tentar novamente
+        </button>
+      </div>
+    ) : null
 
   return (
     <div className="grid gap-8 md:gap-10">
@@ -249,17 +330,26 @@ export default function BookingPage() {
           {active === 0 && (
             <section className="grid gap-3">
               <h2 className="text-gold font-display text-2xl">Profissional</h2>
-              <ProfessionalsCarousel
-                items={professionals}
-                activeId={state.professional?.id}
-                onSelect={(pro) => dispatch({ type: 'setProfessional', professional: pro })}
-              />
+              {estadoCatalogo('profissionais') ??
+                (professionals.length === 0 ? (
+                  <p className="text-text/70 text-sm">Nenhum profissional disponível no momento.</p>
+                ) : (
+                  <ProfessionalsCarousel
+                    items={professionals}
+                    activeId={state.professional?.id}
+                    onSelect={(pro) => dispatch({ type: 'setProfessional', professional: pro })}
+                  />
+                ))}
             </section>
           )}
 
           {active === 1 && (
             <section className="grid gap-3">
               <h2 className="text-gold font-display text-2xl">Serviço</h2>
+              {estadoCatalogo('serviços')}
+              {!carregandoCatalogo && !erroCatalogo && services.length === 0 && (
+                <p className="text-text/70 text-sm">Nenhum serviço disponível no momento.</p>
+              )}
               <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-4 md:gap-5">
                 {services.map((svc) => (
                   <button
@@ -280,24 +370,23 @@ export default function BookingPage() {
                     }}
                   >
                     <div className="h-36 md:h-40 rounded-xl bg-surface border border-border mb-3 overflow-hidden">
-                      {svc.image ? (
-                        <img
-                          src={svc.image}
-                          alt={svc.name}
-                          className="w-full h-full object-cover"
-                          loading="lazy"
-                          onError={handleImageError}
-                        />
-                      ) : (
-                        <div className="w-full h-full grid place-items-center text-muted">Imagem</div>
-                      )}
+                      <img
+                        src={getImageSrc(svc.imagemUrl)}
+                        alt={svc.nome}
+                        className="w-full h-full object-cover"
+                        loading="lazy"
+                        onError={handleImageError}
+                      />
                     </div>
                     <div className="flex items-center justify-between">
                       <div>
-                        <div className="font-semibold">{svc.name}</div>
-                        <div className="text-xs text-text/70">Duração: {svc.duration}min</div>
+                        <div className="font-semibold">{svc.nome}</div>
+                        <div className="text-xs text-text/70">Duração: {svc.duracaoMinutos}min</div>
+                        {svc.descricao && <div className="text-xs text-text/70">{svc.descricao}</div>}
                       </div>
-                      <div className="px-2 py-1 rounded-lg bg-gold/15 text-gold border border-gold text-sm font-semibold">R$ {svc.price.toFixed(2)}</div>
+                      <div className="px-2 py-1 rounded-lg bg-gold/15 text-gold border border-gold text-sm font-semibold">
+                        {svc.preco.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
+                      </div>
                     </div>
                   </button>
                 ))}
@@ -451,36 +540,64 @@ export default function BookingPage() {
                 </div>
                   <div className="grid gap-3 md:gap-4">
                   <h3 className="text-sm text-text/70">Escolha o horário</h3>
+                  {erroConfirmacao && active === 2 && (
+                    <p className="text-red-400 text-sm" role="alert">{erroConfirmacao}</p>
+                  )}
                   {(() => {
                     if (!state.date || !state.professional) return <div className="text-text/60 text-sm">Selecione uma data.</div>
                     if (!state.serviceId) return <div className="text-text/60 text-sm">Selecione um serviço primeiro.</div>
-                    
-                    const selected = parseISO(state.date)
-                    const isSunday = selected.getDay() === 0
-                    
-                    if (isSunday) {
-                      return <div className="text-text/70 text-sm">Sem horários disponíveis aos domingos</div>
-                    }
-                    
-                    const selectedService = services.find(s => s.id === state.serviceId)
-                    if (!selectedService) return <div className="text-text/60 text-sm">Serviço não encontrado.</div>
-                    
-                    const slots = generateTimeSlots(state.date, selectedService.duration)
-                    
-                    if (!slots.length) {
-                      return <div className="text-text/70 text-sm">Sem horários disponíveis</div>
-                    }
-                    return (
-                      <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2">
-                        {slots.map((t) => (
+
+                    if (erroHorarios) {
+                      return (
+                        <div className="grid gap-2 justify-items-start">
+                          <p className="text-red-400 text-sm" role="alert">{erroHorarios}</p>
                           <button
-                            key={t}
-                            className={`px-2 py-1.5 rounded-lg border text-xs font-medium transition ${state.time === t ? 'border-gold bg-gold/10 text-gold' : 'border-border bg-surface text-text hover:border-gold/50'}`}
-                            onClick={() => dispatch({ type: 'setTime', time: t })}
+                            onClick={() => setTentativaHorarios((n) => n + 1)}
+                            className="px-3 py-1.5 rounded-lg border border-border bg-surface text-text text-xs font-medium hover:border-gold/50 transition"
                           >
-                            {t}
+                            Tentar novamente
                           </button>
-                        ))}
+                        </div>
+                      )
+                    }
+
+                    if (carregandoHorarios && horarios.length === 0) {
+                      return <div className="text-text/60 text-sm">Carregando horários…</div>
+                    }
+
+                    if (!horarios.length) {
+                      return <div className="text-text/70 text-sm">Sem horários disponíveis neste dia.</div>
+                    }
+
+                    const algumDisponivel = horarios.some((h) => h.disponivel)
+                    return (
+                      <div className="grid gap-2">
+                        <div className={`grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2 ${carregandoHorarios ? 'opacity-50' : ''}`}>
+                          {horarios.map(({ hora, disponivel }) => (
+                            <button
+                              key={hora}
+                              disabled={!disponivel || carregandoHorarios}
+                              aria-label={disponivel ? `Horário ${hora}` : `Horário ${hora} indisponível`}
+                              className={`px-2 py-1.5 rounded-lg border text-xs font-medium transition ${
+                                state.time === hora
+                                  ? 'border-gold bg-gold/10 text-gold'
+                                  : disponivel
+                                    ? 'border-border bg-surface text-text hover:border-gold/50'
+                                    : 'border-border bg-surface text-text/40 line-through cursor-not-allowed opacity-50'
+                              }`}
+                              onClick={() => {
+                                dispatch({ type: 'setTime', time: hora })
+                                setErroConfirmacao(null)
+                              }}
+                            >
+                              {hora}
+                            </button>
+                          ))}
+                        </div>
+                        {carregandoHorarios && <div className="text-text/60 text-sm">Atualizando horários…</div>}
+                        {!carregandoHorarios && !algumDisponivel && (
+                          <div className="text-text/70 text-sm">Todos os horários deste dia estão ocupados. Escolha outra data.</div>
+                        )}
                       </div>
                     )
                   })()}
@@ -518,12 +635,12 @@ export default function BookingPage() {
                 <div className="grid gap-3">
                   <div className="grid grid-cols-[auto_1fr] items-center gap-3 py-2 border-b border-border">
                     <div className="text-text/70 text-sm whitespace-nowrap">Profissional</div>
-                    <div className="text-text font-medium text-right truncate">{state.professional?.name ?? '—'}</div>
+                    <div className="text-text font-medium text-right truncate">{state.professional?.nome ?? '—'}</div>
                   </div>
 
                   <div className="grid grid-cols-[auto_1fr] items-center gap-3 py-2 border-b border-border">
                     <div className="text-text/70 text-sm whitespace-nowrap">Serviço</div>
-                    <div className="text-text font-medium text-right truncate">{services.find(s => s.id === state.serviceId)?.name ?? '—'}</div>
+                    <div className="text-text font-medium text-right truncate">{services.find(s => s.id === state.serviceId)?.nome ?? '—'}</div>
                   </div>
 
                   <div className="grid grid-cols-[auto_1fr] items-center gap-3 py-2 border-b border-border">
@@ -542,6 +659,9 @@ export default function BookingPage() {
                   </div>
                 </div>
               </Card>
+              {erroConfirmacao && (
+                <p className="text-red-400 text-sm" role="alert">{erroConfirmacao}</p>
+              )}
               {/* Botões de ação removidos conforme solicitação */}
             </section>
           )}
@@ -558,10 +678,11 @@ export default function BookingPage() {
             <Button
               variant="primary"
               onClick={() => (active < steps.length - 1 ? next() : confirmBooking())}
-              disabled={!canNext()}
+              disabled={!canNext() || confirmando}
+              loading={confirmando}
               className="w-full h-10 md:h-11 text-sm md:text-base"
             >
-              {active < steps.length - 1 ? 'Continuar' : 'Confirmar'}
+              {active < steps.length - 1 ? 'Continuar' : confirmando ? 'Confirmando…' : 'Confirmar'}
             </Button>
           </div>
             </div>

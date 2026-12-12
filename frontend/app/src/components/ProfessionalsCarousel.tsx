@@ -1,7 +1,7 @@
-import { Professional } from '@context/BookingContext'
-import { handleImageError } from '../utils/imageHelpers'
+import type { Barbeiro } from '@/servicos/api'
+import { getImageSrc, handleImageError } from '../utils/imageHelpers'
 
-export default function ProfessionalsCarousel({ items, activeId, onSelect }: { items: Professional[]; activeId?: string; onSelect: (p: Professional) => void }) {
+export default function ProfessionalsCarousel({ items, activeId, onSelect }: { items: Barbeiro[]; activeId?: string; onSelect: (p: Barbeiro) => void }) {
   const isSingleProfessional = items.length === 1
   
   return (
@@ -17,14 +17,15 @@ export default function ProfessionalsCarousel({ items, activeId, onSelect }: { i
           >
             <div className="h-44 md:h-48 rounded-xl bg-surface border border-border mb-3 overflow-hidden">
               <img
-                src="/assets/images/professionals/Jhoninha do Corte.jpg"
-                alt={pro.name}
+                src={getImageSrc(pro.fotoUrl)}
+                alt={pro.nome}
                 className="w-full h-full object-cover"
                 loading="lazy"
                 onError={handleImageError}
               />
             </div>
-            <div className="font-semibold">{pro.name}</div>
+            <div className="font-semibold">{pro.nome}</div>
+            {pro.especialidade && <div className="text-xs text-text/70">{pro.especialidade}</div>}
           </button>
         ))}
       </div>

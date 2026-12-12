@@ -1,28 +1,18 @@
 /**
- * Types for My Bookings feature
- * Prepared for future backend integration
+ * Tipos e rótulos da tela "Meus Agendamentos".
+ * Os dados vêm da API (src/servicos/api.ts); aqui ficam só o filtro
+ * da interface e a tradução dos status para os rótulos exibidos.
  */
+import type { StatusAgendamento } from '@/servicos/api'
 
-export type BookingStatus = 'scheduled' | 'completed' | 'cancelled'
-
-export interface Booking {
-  id: string
-  professionalName: string
-  serviceName: string
-  date: string // ISO format YYYY-MM-DD
-  time: string // HH:mm
-  status: BookingStatus
-  clientName: string
-  clientPhone: string
-  price: number
-  createdAt: string // ISO timestamp
+export interface FiltroAgendamentos {
+  status: StatusAgendamento | 'all'
 }
 
-export interface BookingsFilter {
-  status: BookingStatus | 'all'
-}
-
-export interface BookingsAPIResponse {
-  bookings: Booking[]
-  nextBooking?: Booking
+/** Rótulo exibido na interface para cada status vindo da API. */
+export const ROTULOS_STATUS: Record<StatusAgendamento, string> = {
+  confirmado: 'Agendado',
+  concluido: 'Concluído',
+  cancelado: 'Cancelado',
+  faltou: 'Faltou',
 }
