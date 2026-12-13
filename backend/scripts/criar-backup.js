@@ -14,12 +14,7 @@ import { execSync } from 'child_process'
 import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
-import { URL } from 'url'
-import { promisify } from 'util'
-import { resolve4 } from 'dns'
 import { S3Client, PutObjectCommand, ListObjectsV2Command, DeleteObjectCommand } from '@aws-sdk/client-s3'
-
-const resolve4Async = promisify(resolve4)
 
 // Configuração via variáveis de ambiente
 const config = {
@@ -81,65 +76,11 @@ async function criarBackup() {
     }
     fs.mkdirSync(tempDir, { recursive: true })
     
-    // 2. Resolver host para IPv4 usando DNS nativo do Node.js
-    log('Resolvendo hostname para IPv4...')
-    const urlObj = new URL(config.databaseUrl)
-    const hostname = urlObj.hostname
-    const username = urlObj.username
-    const password = urlObj.password
-    const port = urlObj.port || '5432'
-    const database = urlObj.pathname.substring(1) // Remove o '/' inicial
-    
-    log(`Hostname original: ${hostname}`)
-    
-    // Usar DNS nativo do Node.js (força IPv4)
-    let ipv4Address
-    try {
-      const addresses = await resolve4Async(hostname)
-      if (!addresses || addresses.length === 0) {
-        throw new Error('Nenhum endereço IPv4 encontrado via DNS')
-      }
-      ipv4Address = addresses[0]
-      log(`Resolvido ${hostname} -> ${ipv4Address} (via Node.js DNS)`)
-    } catch (err) {
-      log(`Erro ao resolver com Node.js DNS: ${err.message}`)
-      
-      // Fallback: tentar com comandos do sistema
-      try {
-        log('Tentando fallback com dig...')
-        const digResult = execSync(`dig +short A ${hostname} | head -n1`, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] })
-        ipv4Address = digResult.trim()
-        
-        if (!ipv4Address) {
-          log('dig não retornou resultado. Tentando getent...')
-          const getentResult = execSync(`getent ahostsv4 ${hostname} | head -n1 | awk '{print $1}'`, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] })
-          ipv4Address = getentResult.trim()
-        }
-        
-        if (!ipv4Address || ipv4Address.includes(':')) {
-          throw new Error('Nenhum endereço IPv4 válido encontrado')
-        }
-        log(`Resolvido ${hostname} -> ${ipv4Address} (via fallback)`)
-      } catch (fallbackErr) {
-        erro('Falha ao resolver hostname para IPv4', fallbackErr)
-      }
-    }
-    
-    // 3. Executar pg_dump usando variáveis de ambiente (mais confiável que URL)
+    // 2. Executar pg_dump diretamente com a URL
+    // Com IPv6 desabilitado no workflow, a conexão será forçada para IPv4
     log('Executando pg_dump...')
-    const env = { 
-      ...process.env,
-      PGHOST: ipv4Address,
-      PGPORT: port,
-      PGDATABASE: database,
-      PGUSER: username,
-      PGPASSWORD: password,
-      PGCLIENTENCODING: 'UTF8'
-    }
-    
-    log(`Conectando em: ${ipv4Address}:${port}/${database} como ${username}`)
-    const pgDumpCmd = `pg_dump --format=custom --no-owner --no-acl --file="${dumpPath}"`
-    execSync(pgDumpCmd, { stdio: 'inherit', env })
+    const pgDumpCmd = `pg_dump "${config.databaseUrl}" --format=custom --no-owner --no-acl --file="${dumpPath}"`
+    execSync(pgDumpCmd, { stdio: 'inherit' })
     
     const dumpSize = fs.statSync(dumpPath).size
     log(`Dump criado: ${(dumpSize / 1024 / 1024).toFixed(2)} MB`)

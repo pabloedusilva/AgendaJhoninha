@@ -43,11 +43,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y postgresql-client
 
-      - name: Desabilitar IPv6 para forçar uso de IPv4
+      - name: Desabilitar IPv6 completamente
         run: |
+          echo "Desabilitando IPv6..."
           sudo sysctl -w net.ipv6.conf.all.disable_ipv6=1
           sudo sysctl -w net.ipv6.conf.default.disable_ipv6=1
           sudo sysctl -w net.ipv6.conf.lo.disable_ipv6=1
+          echo "Verificando se IPv6 está desabilitado..."
+          cat /proc/sys/net/ipv6/conf/all/disable_ipv6
+          echo "Testando resolução DNS..."
+          ping -c 1 db.ejxfwwrlaoelikzmrits.supabase.co || true
+          echo "IPv6 configurado com sucesso"
 
       - name: Verificar variáveis obrigatórias
         run: |
