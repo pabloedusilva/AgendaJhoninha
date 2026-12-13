@@ -10,6 +10,10 @@ import { consultar, comTransacao } from '../../database/conexao.js'
 import { dataLocalDe, horaLocalDe, localParaUtc } from '../../utilitarios/datas.js'
 import { conflito, naoEncontrado, requisicaoInvalida } from '../../utilitarios/erros.js'
 import { buscarBarbeiroAtivo, buscarServicoAtivo, validarIntervaloAgendavel } from '../disponibilidade/disponibilidade.servico.js'
+import {
+  notificarEventoAgendamento,
+  vincularInscricoesAoCliente,
+} from '../notificacoes-push/notificacoes-push.servico.js'
 
 const ANTECEDENCIA_MINIMA_MINUTOS = 30
 const ANTECEDENCIA_MAXIMA_DIAS = 60
@@ -46,7 +50,7 @@ const SELECAO_AGENDAMENTO = `
     JOIN servicos s ON s.id = a.servico_id
     JOIN clientes c ON c.id = a.cliente_id`
 
-export async function criarAgendamento({ barbeiroId, servicoId, data, hora, clienteNome, clienteTelefone, observacoes }) {
+export async function criarAgendamento({ barbeiroId, servicoId, data, hora, clienteNome, clienteTelefone, observacoes }, { origem = 'cliente' } = {}) {
   const [barbeiro, servico] = await Promise.all([buscarBarbeiroAtivo(barbeiroId), buscarServicoAtivo(servicoId)])
   void barbeiro
   const inicioPretendido = localParaUtc(data, hora)
@@ -58,7 +62,7 @@ export async function criarAgendamento({ barbeiroId, servicoId, data, hora, clie
     throw requisicaoInvalida(`Agendamentos podem ser feitos com até ${ANTECEDENCIA_MAXIMA_DIAS} dias de antecedência.`)
   }
 
-  return comTransacao(async (cliente) => {
+  const agendamento = await comTransacao(async (cliente) => {
     const validacao = await validarIntervaloAgendavel(cliente, {
       barbeiroId,
       data,
@@ -97,6 +101,12 @@ export async function criarAgendamento({ barbeiroId, servicoId, data, hora, clie
     const { rows: completos } = await cliente.query(`${SELECAO_AGENDAMENTO} WHERE a.id = $1`, [rows[0].id])
     return formatarAgendamento(completos[0])
   })
+
+  // Push fora da transação e sem bloquear a resposta: confirmação
+  // para o cliente e aviso de novo agendamento para o barbeiro.
+  vincularInscricoesAoCliente(clienteTelefone).catch(() => {})
+  notificarEventoAgendamento('agendamento_criado', agendamento, { origem })
+  return agendamento
 }
 
 export async function listarAgendamentosDoCliente(telefone) {
@@ -134,7 +144,9 @@ export async function cancelarAgendamentoDoCliente(id, telefone) {
     [`${agendamento.cliente_nome} cancelou ${agendamento.servico_nome}.`, id],
   )
   const { rows: completos } = await consultar(`${SELECAO_AGENDAMENTO} WHERE a.id = $1`, [id])
-  return formatarAgendamento(completos[0])
+  const cancelado = formatarAgendamento(completos[0])
+  notificarEventoAgendamento('agendamento_cancelado_pelo_cliente', cancelado)
+  return cancelado
 }
 
 // ---------------------------------------------------------------------
@@ -193,5 +205,16 @@ export async function alterarStatusAgendamento(id, novoStatus) {
     if (!existente.rows[0]) throw naoEncontrado('Agendamento')
     throw conflito(`Não é possível mudar um agendamento ${existente.rows[0].status} para ${novoStatus}.`)
   }
-  return buscarAgendamentoAdmin(id)
+  const atualizado = await buscarAgendamentoAdmin(id)
+  // Avisos ao cliente conforme a ação do barbeiro. Concluir o
+  // atendimento não gera push (cliente presente, sem ruído).
+  const eventoPorStatus = {
+    cancelado: 'agendamento_cancelado_pela_barbearia',
+    faltou: 'cliente_faltou',
+    confirmado: 'agendamento_reativado',
+  }
+  if (eventoPorStatus[novoStatus]) {
+    notificarEventoAgendamento(eventoPorStatus[novoStatus], atualizado)
+  }
+  return atualizado
 }

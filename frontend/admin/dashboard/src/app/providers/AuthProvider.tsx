@@ -15,6 +15,7 @@ import {
   sairDaApi,
   type Administrador,
 } from '@barber/lib/api'
+import { aoMudarInscricaoPush, sincronizarPush } from '@barber/lib/notificacoesPush'
 
 interface AuthContextValue {
   administrador: Administrador | null
@@ -54,6 +55,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       ativo = false
     }
   }, [])
+
+  // Com sessão ativa, ressincroniza a inscrição push de quem já ativou
+  // (sem pedir permissão) e ouve rotações da inscrição.
+  useEffect(() => {
+    if (!administrador) return
+    sincronizarPush().catch(() => {})
+    return aoMudarInscricaoPush(() => {
+      sincronizarPush().catch(() => {})
+    })
+  }, [administrador])
 
   // Se uma chamada autenticada não conseguir renovar a sessão, desloga.
   useEffect(() => aoExpirarSessao(() => setAdministrador(null)), [])

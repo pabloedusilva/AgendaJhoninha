@@ -5,7 +5,7 @@
  */
 import { Router } from 'express'
 import { assincrono } from '../middlewares/erros.js'
-import { limiteAgendamento } from '../middlewares/seguranca.js'
+import { limiteAgendamento, limiteInscricaoPush } from '../middlewares/seguranca.js'
 import { listarBarbeiros, listarServicos, resumoPublico } from '../modulos/catalogo/catalogo.servico.js'
 import { horariosDoDia } from '../modulos/disponibilidade/disponibilidade.servico.js'
 import {
@@ -13,7 +13,22 @@ import {
   criarAgendamento,
   listarAgendamentosDoCliente,
 } from '../modulos/agendamentos/agendamentos.servico.js'
-import { dataLocal, esquemaCancelarCliente, esquemaNovoAgendamento, telefone, uuid } from './validacoes.js'
+import {
+  dataLocal,
+  esquemaCancelarCliente,
+  esquemaNovoAgendamento,
+  esquemaRegistrarPushCliente,
+  esquemaRemoverPushCliente,
+  telefone,
+  uuid,
+} from './validacoes.js'
+import {
+  chavePublicaVapid,
+  consultarInscricao,
+  pushConfigurado,
+  registrarInscricao,
+  removerInscricao,
+} from '../modulos/notificacoes-push/notificacoes-push.servico.js'
 import { z } from 'zod'
 
 export const rotasPublicas = Router()
@@ -79,5 +94,45 @@ rotasPublicas.patch(
     const id = uuid.parse(requisicao.params.id)
     const { telefone: numero } = esquemaCancelarCliente.parse(requisicao.body)
     resposta.json({ agendamento: await cancelarAgendamentoDoCliente(id, numero) })
+  }),
+)
+
+// --- Notificações push do cliente -------------------------------------
+// O cliente ativa no aparelho dele e é identificado pelo telefone.
+// A chave pública VAPID pode ser exposta; a privada nunca sai do servidor.
+
+rotasPublicas.get('/notificacoes-push/chave-publica', (_requisicao, resposta) => {
+  resposta.json({ configurado: pushConfigurado(), chavePublica: chavePublicaVapid() })
+})
+
+rotasPublicas.post(
+  '/notificacoes-push/inscricoes',
+  limiteInscricaoPush,
+  assincrono(async (requisicao, resposta) => {
+    const { telefone: numero, inscricao } = esquemaRegistrarPushCliente.parse(requisicao.body)
+    const resultado = await registrarInscricao(
+      { tipo: 'cliente', telefone: numero },
+      inscricao,
+      requisicao.get('user-agent'),
+    )
+    resposta.status(201).json(resultado)
+  }),
+)
+
+rotasPublicas.post(
+  '/notificacoes-push/inscricoes/status',
+  limiteInscricaoPush,
+  assincrono(async (requisicao, resposta) => {
+    const { telefone: numero, endpoint } = esquemaRemoverPushCliente.parse(requisicao.body)
+    resposta.json(await consultarInscricao({ tipo: 'cliente', telefone: numero }, endpoint))
+  }),
+)
+
+rotasPublicas.delete(
+  '/notificacoes-push/inscricoes',
+  limiteInscricaoPush,
+  assincrono(async (requisicao, resposta) => {
+    const { telefone: numero, endpoint } = esquemaRemoverPushCliente.parse(requisicao.body)
+    resposta.json(await removerInscricao({ tipo: 'cliente', telefone: numero }, endpoint))
   }),
 )

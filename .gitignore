@@ -10,6 +10,7 @@
 .env.production
 .env.*.local
 *.env
+!backend/testes/ambiente-teste.env
 
 # Local configuration files
 config.local.js

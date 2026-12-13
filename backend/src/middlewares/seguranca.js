@@ -74,6 +74,16 @@ export const limiteAgendamento = rateLimit({
   message: respostaLimite,
 })
 
+// Inscrição/cancelamento de push: ação rara por aparelho; limite
+// generoso para uso legítimo, mas impede cadastro em massa.
+export const limiteInscricaoPush = rateLimit({
+  windowMs: 60 * 60_000,
+  limit: 60,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: respostaLimite,
+})
+
 /**
  * Defesa CSRF para rotas autenticadas por cookie: a Origin, quando
  * presente, precisa estar na allowlist.

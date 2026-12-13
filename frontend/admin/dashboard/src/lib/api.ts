@@ -580,3 +580,45 @@ export function hojeLocal(): string {
   const dia = String(agora.getDate()).padStart(2, '0')
   return `${agora.getFullYear()}-${mes}-${dia}`
 }
+
+// ---------------------------------------------------------------------------
+// Notificações push do administrador
+// ---------------------------------------------------------------------------
+
+export interface InscricaoPush {
+  endpoint: string
+  keys: { p256dh: string; auth: string }
+}
+
+/** Chave pública VAPID do servidor (null se o push não estiver configurado). */
+export function buscarChavePublicaPush(): Promise<{
+  configurado: boolean
+  chavePublica: string | null
+}> {
+  return requisicao('/api/admin/notificacoes-push/chave-publica')
+}
+
+export function registrarInscricaoPush(
+  inscricao: InscricaoPush,
+): Promise<{ inscrito: boolean; configurado: boolean }> {
+  return requisicao('/api/admin/notificacoes-push/inscricoes', {
+    metodo: 'POST',
+    corpo: { inscricao },
+  })
+}
+
+export function consultarInscricaoPush(
+  endpoint: string,
+): Promise<{ inscrito: boolean; configurado: boolean }> {
+  return requisicao('/api/admin/notificacoes-push/inscricoes/status', {
+    metodo: 'POST',
+    corpo: { endpoint },
+  })
+}
+
+export function removerInscricaoPush(endpoint: string): Promise<{ removida: boolean }> {
+  return requisicao('/api/admin/notificacoes-push/inscricoes', {
+    metodo: 'DELETE',
+    corpo: { endpoint },
+  })
+}
