@@ -45,6 +45,24 @@ export function tratarErros(erro, _requisicao, resposta, _proximo) {
       erro: { codigo: 'conflito', mensagem: 'Registro já existente.' },
     })
   }
+  // Banco saturado/indisponível: 503 com Retry-After, para o cliente
+  // aguardar em vez de repetir a requisição imediatamente e piorar
+  // a sobrecarga. Sem detalhes internos na resposta.
+  if (['53300', '57P03', '08006', '08001', '57014'].includes(erro?.code) ||
+      /timeout/i.test(erro?.message ?? '')) {
+    resposta.set('Retry-After', '5')
+    return resposta.status(503).json({
+      erro: {
+        codigo: 'servico_indisponivel',
+        mensagem: 'Serviço ocupado no momento. Tente novamente em instantes.',
+      },
+    })
+  }
+  if (erro?.code === '23503') {
+    return resposta.status(422).json({
+      erro: { codigo: 'dados_invalidos', mensagem: 'Registro relacionado não encontrado.' },
+    })
+  }
   if (erro?.type === 'entity.too.large') {
     return resposta.status(413).json({
       erro: { codigo: 'corpo_muito_grande', mensagem: 'Requisição muito grande.' },

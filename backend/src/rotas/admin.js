@@ -6,7 +6,7 @@
 import { Router } from 'express'
 import { assincrono } from '../middlewares/erros.js'
 import { exigirAdmin } from '../middlewares/autenticacao.js'
-import { exigirOrigemPermitida, limiteLogin } from '../middlewares/seguranca.js'
+import { exigirOrigemPermitida, limiteLogin, limiteSessao } from '../middlewares/seguranca.js'
 import {
   NOME_COOKIE_REFRESH,
   login,
@@ -32,6 +32,7 @@ import {
   listarNotificacoes,
   listarServicos,
   marcarNotificacaoLida,
+  marcarTodasNotificacoesLidas,
   obterPerfil,
   removerBloqueio,
 } from '../modulos/catalogo/catalogo.servico.js'
@@ -88,6 +89,7 @@ rotasAdmin.post(
 
 rotasAdmin.post(
   '/autenticacao/renovar',
+  limiteSessao,
   exigirOrigemPermitida,
   assincrono(async (requisicao, resposta) => {
     responderSessao(resposta, await renovarSessao(lerCookie(requisicao, NOME_COOKIE_REFRESH)))
@@ -96,6 +98,7 @@ rotasAdmin.post(
 
 rotasAdmin.post(
   '/autenticacao/logout',
+  limiteSessao,
   exigirOrigemPermitida,
   assincrono(async (requisicao, resposta) => {
     await logout(lerCookie(requisicao, NOME_COOKIE_REFRESH))
@@ -127,7 +130,7 @@ const esquemaListaAdmin = z.object({
   status: z.enum(['confirmado', 'concluido', 'cancelado', 'faltou']).optional(),
   barbeiroId: uuid.optional(),
   limite: z.coerce.number().int().min(1).max(500).default(100),
-  deslocamento: z.coerce.number().int().min(0).default(0),
+  deslocamento: z.coerce.number().int().min(0).max(10_000).default(0),
 })
 
 rotasAdmin.get(
@@ -280,6 +283,13 @@ rotasAdmin.get(
   '/notificacoes',
   assincrono(async (_requisicao, resposta) => {
     resposta.json({ notificacoes: await listarNotificacoes() })
+  }),
+)
+
+rotasAdmin.patch(
+  '/notificacoes/lidas',
+  assincrono(async (_requisicao, resposta) => {
+    resposta.json({ marcadas: await marcarTodasNotificacoesLidas() })
   }),
 )
 

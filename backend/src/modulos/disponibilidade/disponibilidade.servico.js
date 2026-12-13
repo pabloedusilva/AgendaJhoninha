@@ -10,9 +10,17 @@
  */
 import { consultar } from '../../database/conexao.js'
 import { dataLocalDe, diaDaSemanaLocal, localParaUtc, minutosDaHora, somarMinutosHora } from '../../utilitarios/datas.js'
-import { naoEncontrado } from '../../utilitarios/erros.js'
+import { naoEncontrado, requisicaoInvalida } from '../../utilitarios/erros.js'
+import { cacheAplicacao } from '../../utilitarios/cache.js'
+import { ambiente } from '../../config/ambiente.js'
 
 const ANTECEDENCIA_MINIMA_MINUTOS = 30
+// Grade em cache por poucos segundos, com coalescência: clicar em
+// várias datas ou muitos clientes ao mesmo tempo não vira uma
+// enxurrada de consultas. A garantia final continua sendo a
+// constraint do banco na criação (409 tratado na tela), e toda
+// escrita de agendamento/bloqueio invalida este cache na hora.
+const CACHE_DISPONIBILIDADE_MS = 5_000
 
 export async function buscarBarbeiroAtivo(barbeiroId) {
   const { rows } = await consultar(
@@ -45,78 +53,113 @@ export async function periodosDoDia(barbeiroId, data) {
   return rows.map((linha) => ({ abre: linha.abre.slice(0, 5), fecha: linha.fecha.slice(0, 5) }))
 }
 
-/** Intervalos ocupados (agendamentos ativos + bloqueios) que tocam o dia. */
-async function intervalosOcupados(barbeiroId, data) {
-  const inicioDia = localParaUtc(data, '00:00')
-  const fimDia = new Date(inicioDia.getTime() + 24 * 60 * 60 * 1000)
-  const { rows } = await consultar(
-    `SELECT inicio, fim FROM agendamentos
-      WHERE barbeiro_id = $1 AND status IN ('confirmado', 'concluido')
-        AND inicio < $3 AND fim > $2
-     UNION ALL
-     SELECT inicio, fim FROM bloqueios
-      WHERE (barbeiro_id = $1 OR barbeiro_id IS NULL)
-        AND inicio < $3 AND fim > $2`,
-    [barbeiroId, inicioDia, fimDia],
-  )
-  return rows.map((linha) => ({ inicio: new Date(linha.inicio), fim: new Date(linha.fim) }))
-}
-
 const sobrepoe = (inicioA, fimA, inicioB, fimB) => inicioA < fimB && inicioB < fimA
 
 /**
  * Horários do dia com a marca de disponibilidade.
  * Retorna também os ocupados/passados para a interface poder mostrá-los
  * desabilitados sem que a grade mude de forma.
+ *
+ * Uma única consulta traz serviço, existência do barbeiro, períodos
+ * de funcionamento e intervalos ocupados (antes eram 4 consultas por
+ * chamada, a rota pública mais acessada do sistema).
  */
 export async function horariosDoDia({ barbeiroId, servicoId, data, agora = new Date() }) {
-  const servico = await buscarServicoAtivo(servicoId)
-  await buscarBarbeiroAtivo(barbeiroId)
-  const [periodos, ocupados] = await Promise.all([
-    periodosDoDia(barbeiroId, data),
-    intervalosOcupados(barbeiroId, data),
-  ])
+  // Janela válida igual à da criação (até 60 dias), com 1 dia de
+  // folga para trás: data fora disso nem chega ao banco.
+  const hoje = dataLocalDe(agora)
+  const limitePassado = new Date(localParaUtc(hoje, '00:00').getTime() - 24 * 60 * 60 * 1000)
+  const limiteFuturo = new Date(localParaUtc(hoje, '00:00').getTime() + 61 * 24 * 60 * 60 * 1000)
+  const inicioPedido = localParaUtc(data, '00:00')
+  if (inicioPedido < limitePassado || inicioPedido > limiteFuturo) {
+    throw requisicaoInvalida('Data fora do período de agendamento.')
+  }
+  const chave = `disponibilidade:${barbeiroId}:${servicoId}:${data}`
+  const base = await cacheAplicacao.obter(chave, CACHE_DISPONIBILIDADE_MS, async () => {
+    const inicioDia = localParaUtc(data, '00:00')
+    const fimDia = new Date(inicioDia.getTime() + 24 * 60 * 60 * 1000)
+    const { rows } = await consultar(
+      `SELECT
+         (SELECT duracao_minutos FROM servicos WHERE id = $2 AND ativo = TRUE) AS duracao_minutos,
+         EXISTS (SELECT 1 FROM barbeiros WHERE id = $1 AND ativo = TRUE) AS barbeiro_ativo,
+         COALESCE((SELECT json_agg(json_build_object('abre', abre::text, 'fecha', fecha::text) ORDER BY abre)
+                     FROM horarios_funcionamento
+                    WHERE barbeiro_id = $1 AND dia_semana = $3), '[]'::json) AS periodos,
+         COALESCE((SELECT json_agg(json_build_object('inicio', inicio, 'fim', fim))
+                     FROM (SELECT inicio, fim FROM agendamentos
+                            WHERE barbeiro_id = $1 AND status IN ('confirmado', 'concluido')
+                              AND tstzrange(inicio, fim) && tstzrange($4, $5)
+                           UNION ALL
+                           SELECT inicio, fim FROM bloqueios
+                            WHERE (barbeiro_id = $1 OR barbeiro_id IS NULL)
+                              AND tstzrange(inicio, fim) && tstzrange($4, $5)) ocupados), '[]'::json) AS ocupados`,
+      [barbeiroId, servicoId, diaDaSemanaLocal(data), inicioDia, fimDia],
+    )
+    const linha = rows[0]
+    if (linha.duracao_minutos === null) throw naoEncontrado('Serviço')
+    if (!linha.barbeiro_ativo) throw naoEncontrado('Barbeiro')
+    return {
+      duracaoMinutos: linha.duracao_minutos,
+      periodos: linha.periodos.map((periodo) => ({
+        abre: periodo.abre.slice(0, 5),
+        fecha: periodo.fecha.slice(0, 5),
+      })),
+      ocupados: linha.ocupados.map((ocupado) => ({
+        inicio: new Date(ocupado.inicio),
+        fim: new Date(ocupado.fim),
+      })),
+    }
+  })
+  // A marca de "já passou/antecedência" é calculada fora do cache,
+  // sempre com o relógio da requisição atual.
   const limiteMinimo = new Date(agora.getTime() + ANTECEDENCIA_MINIMA_MINUTOS * 60_000)
   const horarios = []
-  for (const periodo of periodos) {
+  for (const periodo of base.periodos) {
     let atual = periodo.abre
-    while (minutosDaHora(atual) + servico.duracao_minutos <= minutosDaHora(periodo.fecha)) {
+    while (minutosDaHora(atual) + base.duracaoMinutos <= minutosDaHora(periodo.fecha)) {
       const inicio = localParaUtc(data, atual)
-      const fim = new Date(inicio.getTime() + servico.duracao_minutos * 60_000)
-      const livre = !ocupados.some((ocupado) => sobrepoe(inicio, fim, ocupado.inicio, ocupado.fim))
-      horarios.push({
-        hora: atual,
-        disponivel: livre && inicio >= limiteMinimo,
-      })
-      atual = somarMinutosHora(atual, servico.duracao_minutos)
+      const fim = new Date(inicio.getTime() + base.duracaoMinutos * 60_000)
+      const livre = !base.ocupados.some((ocupado) => sobrepoe(inicio, fim, ocupado.inicio, ocupado.fim))
+      horarios.push({ hora: atual, disponivel: livre && inicio >= limiteMinimo })
+      atual = somarMinutosHora(atual, base.duracaoMinutos)
     }
   }
-  return { data, duracaoMinutos: servico.duracao_minutos, horarios }
+  return { data, duracaoMinutos: base.duracaoMinutos, horarios }
 }
 
 /** Confere, dentro da transação, se o intervalo cabe no funcionamento e está livre. */
 export async function validarIntervaloAgendavel(cliente, { barbeiroId, data, hora, duracaoMinutos }) {
   const inicio = localParaUtc(data, hora)
   const fim = new Date(inicio.getTime() + duracaoMinutos * 60_000)
-  const { rows: periodos } = await cliente.query(
-    `SELECT abre::text AS abre, fecha::text AS fecha FROM horarios_funcionamento
-      WHERE barbeiro_id = $1 AND dia_semana = $2`,
-    [barbeiroId, diaDaSemanaLocal(data)],
+  const { rows } = await cliente.query(
+    `SELECT
+       EXISTS (SELECT 1 FROM horarios_funcionamento
+                WHERE barbeiro_id = $1 AND dia_semana = $2
+                  AND $3::timestamptz >= ($5::date + abre) AT TIME ZONE $6
+                  AND $4::timestamptz <= ($5::date + fecha) AT TIME ZONE $6) AS dentro_do_funcionamento,
+       EXISTS (SELECT 1 FROM bloqueios
+                WHERE (barbeiro_id = $1 OR barbeiro_id IS NULL)
+                  AND inicio < $4 AND fim > $3) AS bloqueado`,
+    [barbeiroId, diaDaSemanaLocal(data), inicio, fim, data, ambiente.FUSO_HORARIO],
   )
-  const dentroDoFuncionamento = periodos.some((periodo) => {
-    const abre = localParaUtc(data, periodo.abre.slice(0, 5))
-    const fecha = localParaUtc(data, periodo.fecha.slice(0, 5))
-    return inicio >= abre && fim <= fecha
-  })
-  if (!dentroDoFuncionamento) return { ok: false, motivo: 'fora_do_funcionamento' }
-  const { rows: bloqueios } = await cliente.query(
-    `SELECT 1 FROM bloqueios
-      WHERE (barbeiro_id = $1 OR barbeiro_id IS NULL) AND inicio < $3 AND fim > $2
-      LIMIT 1`,
-    [barbeiroId, inicio, fim],
-  )
-  if (bloqueios.length > 0) return { ok: false, motivo: 'bloqueado' }
+  if (!rows[0].dentro_do_funcionamento) return { ok: false, motivo: 'fora_do_funcionamento' }
+  if (rows[0].bloqueado) return { ok: false, motivo: 'bloqueado' }
   return { ok: true, inicio, fim }
 }
 
 export { dataLocalDe }
+
+/** Barbeiro e serviço ativos numa única consulta (criação de agendamento). */
+export async function buscarBarbeiroEServicoAtivos(barbeiroId, servicoId) {
+  const { rows } = await consultar(
+    `SELECT
+       (SELECT row_to_json(b) FROM (SELECT id, nome, especialidade, foto_url
+          FROM barbeiros WHERE id = $1 AND ativo = TRUE) b) AS barbeiro,
+       (SELECT row_to_json(s) FROM (SELECT id, nome, descricao, preco_centavos, duracao_minutos, imagem_url
+          FROM servicos WHERE id = $2 AND ativo = TRUE) s) AS servico`,
+    [barbeiroId, servicoId],
+  )
+  if (!rows[0].barbeiro) throw naoEncontrado('Barbeiro')
+  if (!rows[0].servico) throw naoEncontrado('Serviço')
+  return { barbeiro: rows[0].barbeiro, servico: rows[0].servico }
+}

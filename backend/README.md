@@ -32,7 +32,7 @@ Saúde: `GET /api/saude`.
 | GET/PUT | `/barbeiros/:id/funcionamento` | períodos por dia da semana |
 | GET/POST/DELETE | `/bloqueios[/:id]` | folgas e bloqueios |
 | GET/PUT | `/perfil` | perfil da barbearia |
-| GET | `/notificacoes` · PATCH `/notificacoes/:id/lida` | notificações |
+| GET | `/notificacoes` · PATCH `/notificacoes/:id/lida` · PATCH `/notificacoes/lidas` | notificações (marcar uma ou todas) |
 | GET | `/estatisticas` | resumo do painel |
 
 ## Segurança
@@ -51,3 +51,17 @@ Migrations em `src/database/migrations/` (idempotentes, registradas em
 `_migrations`). `npm run migrar` aplica; `npm run seed` cria o admin
 (a partir de `ADMIN_USUARIO`/`ADMIN_SENHA`), o barbeiro, o funcionamento
 padrão e os serviços, sem duplicar em reexecuções.
+
+Desempenho (contra sobrecarga com muitas requisições simultâneas):
+
+- pool enxuto e configurável (`DATABASE_POOL_MAX`, padrão 5) com
+  timeouts de conexão, consulta, trava e transação ociosa
+  (`DATABASE_TIMEOUT_MS`, padrão 10000); use o pooler do Supabase em
+  modo transaction (porta 6543);
+- cache em memória com coalescência de chamadas simultâneas para
+  catálogo/perfil/funcionamento (60s), disponibilidade (5s) e
+  estatísticas (30s), invalidado a cada escrita correspondente;
+- disponibilidade resolvida em 1 consulta, estatísticas com varredura
+  só do mês em diante e índices dedicados na migration `002`;
+- rate limit próprio para leitura pública e para renovação de sessão;
+  banco saturado responde 503 com `Retry-After`.

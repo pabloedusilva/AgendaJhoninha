@@ -9,7 +9,7 @@ import {
   useState,
 } from 'react'
 import type { AppNotification } from '../types'
-import { buscarNotificacoes, marcarComoLida } from '../services/notifications.api'
+import { buscarNotificacoes, marcarComoLida, marcarTodasComoLidas } from '../services/notifications.api'
 import { mensagemDeErro } from '@barber/lib/api'
 import { useAuth } from '@barber/app/providers/AuthProvider'
 
@@ -39,10 +39,12 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const buscando = useRef(false)
+  const ultimaBusca = useRef(0)
 
   const refresh = useCallback(async () => {
     if (buscando.current) return
     buscando.current = true
+    ultimaBusca.current = Date.now()
     setIsLoading(true)
     try {
       setNotifications(await buscarNotificacoes())
@@ -62,8 +64,21 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       return
     }
     refresh()
-    const intervalo = setInterval(refresh, INTERVALO_ATUALIZACAO_MS)
-    return () => clearInterval(intervalo)
+    // Aba oculta não consulta o banco; ao voltar, atualiza só se a
+    // última busca já tiver mais de um intervalo.
+    const intervalo = setInterval(() => {
+      if (!document.hidden) refresh()
+    }, INTERVALO_ATUALIZACAO_MS)
+    const aoVoltar = () => {
+      if (!document.hidden && Date.now() - ultimaBusca.current >= INTERVALO_ATUALIZACAO_MS) {
+        refresh()
+      }
+    }
+    document.addEventListener('visibilitychange', aoVoltar)
+    return () => {
+      clearInterval(intervalo)
+      document.removeEventListener('visibilitychange', aoVoltar)
+    }
   }, [administrador, refresh])
 
   const markRead = useCallback(async (id: string) => {
@@ -84,7 +99,8 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     const agora = Date.now()
     setNotifications((prev) => prev.map((n) => ({ ...n, readAt: n.readAt ?? agora })))
     try {
-      await Promise.all(naoLidas.map((n) => marcarComoLida(n.id)))
+      // Uma única chamada marca todas no servidor.
+      await marcarTodasComoLidas()
     } catch {
       refresh()
     }

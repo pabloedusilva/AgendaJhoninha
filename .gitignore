@@ -10,6 +10,8 @@
 .env.production
 .env.*.local
 *.env
+# Exceção: ambiente fake dos testes do backend (sem segredos)
+!backend/testes/ambiente-teste.env
 
 # Local configuration files
 config.local.js
