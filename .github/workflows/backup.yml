@@ -1,137 +1,214 @@
-name: Backup (Cloudflare R2)
-
-on:
-  schedule:
-    # A cada 6 horas: 00:00, 06:00, 12:00, 18:00 UTC
-    - cron: '0 */6 * * *'
-  workflow_dispatch:
-    inputs:
-      retention_override:
-        description: 'Sobrescrever retenção (deixe vazio para usar padrão)'
-        required: false
-        type: string
-
-env:
-  NODE_VERSION: '20'
-  BACKUP_RETENTION_DAYS: 30
-  BACKUP_RETENTION_WEEKS: 8
-  BACKUP_RETENTION_MONTHS: 12
-
-jobs:
-  backup:
-    name: Backup completo do banco
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-
-    steps:
-      - name: Checkout do código
-        uses: actions/checkout@v4
-
-      - name: Configurar Node.js ${{ env.NODE_VERSION }}
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: 'npm'
-          cache-dependency-path: backend/package-lock.json
-
-      - name: Instalar dependências
-        working-directory: backend
-        run: npm ci --omit=dev
-
-      - name: Instalar cliente PostgreSQL (pg_dump)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client
-
-      - name: Verificar variáveis obrigatórias
-        run: |
-          echo "Verificando secrets..."
-          if [ -z "${{ secrets.DATABASE_URL }}" ]; then
-            echo "ERRO: DATABASE_URL não configurada"
-            exit 1
-          fi
-          if [ -z "${{ secrets.R2_ENDPOINT }}" ]; then
-            echo "ERRO: R2_ENDPOINT não configurado"
-            exit 1
-          fi
-          if [ -z "${{ secrets.R2_ACCESS_KEY_ID }}" ]; then
-            echo "ERRO: R2_ACCESS_KEY_ID não configurado"
-            exit 1
-          fi
-          if [ -z "${{ secrets.R2_SECRET_ACCESS_KEY }}" ]; then
-            echo "ERRO: R2_SECRET_ACCESS_KEY não configurado"
-            exit 1
-          fi
-          if [ -z "${{ secrets.R2_BUCKET }}" ]; then
-            echo "ERRO: R2_BUCKET não configurado"
-            exit 1
-          fi
-          if [ -z "${{ secrets.BACKUP_CHAVE_CRIPTOGRAFIA }}" ]; then
-            echo "ERRO: BACKUP_CHAVE_CRIPTOGRAFIA não configurada"
-            exit 1
-          fi
-          echo "Todas as variáveis obrigatórias estão configuradas"
-
-      - name: Executar backup
-        working-directory: backend
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          BACKUP_CHAVE_CRIPTOGRAFIA: ${{ secrets.BACKUP_CHAVE_CRIPTOGRAFIA }}
-          BACKUP_RETENTION_DAYS: ${{ env.BACKUP_RETENTION_DAYS }}
-          BACKUP_RETENTION_WEEKS: ${{ env.BACKUP_RETENTION_WEEKS }}
-          BACKUP_RETENTION_MONTHS: ${{ env.BACKUP_RETENTION_MONTHS }}
-        run: |
-          echo "Iniciando backup..."
-          npm run criar-backup
-          echo "Backup concluído com sucesso"
-
-      - name: Verificar backup recém-criado
-        working-directory: backend
-        env:
-          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          BACKUP_CHAVE_CRIPTOGRAFIA: ${{ secrets.BACKUP_CHAVE_CRIPTOGRAFIA }}
-        run: |
-          echo "Verificando integridade do backup..."
-          npm run verificar-backup
-          echo "Verificação concluída com sucesso"
-
-  verificacao-diaria:
-    name: Verificação diária de backup atrasado
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    if: github.event.schedule == '0 0 * * *'
-
-    steps:
-      - name: Checkout do código
-        uses: actions/checkout@v4
-
-      - name: Configurar Node.js ${{ env.NODE_VERSION }}
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: 'npm'
-          cache-dependency-path: backend/package-lock.json
-
-      - name: Instalar dependências
-        working-directory: backend
-        run: npm ci --omit=dev
-
-      - name: Verificar se backup está atrasado
-        working-directory: backend
-        env:
-          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
-        run: |
-          echo "Verificando atraso de backup..."
-          npm run verificar-backup -- --max-hours 8
-          echo "Backup está atualizado"
-
+diff --git a/.github/workflows/backup.yml b/.github/workflows/backup.yml
+index 4bb9334..9fcada7 100644
+--- a/.github/workflows/backup.yml
++++ b/.github/workflows/backup.yml
+@@ -1,79 +1,60 @@
++# Backup automático do AgendaJhoninha para o Cloudflare R2.
++# Roda no GitHub Actions de propósito: não depende do backend do
++# Render (que dorme no plano gratuito) nem de requisições de usuários.
++# Secrets necessários (Settings → Secrets and variables → Actions):
++#   DATABASE_URL, R2_ENDPOINT, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY,
++#   R2_BUCKET, BACKUP_CHAVE_CRIPTOGRAFIA, BACKUP_ALERTA_WEBHOOK_URL (opcional)
+ name: Backup (Cloudflare R2)
+ 
+ on:
+   schedule:
+-    # A cada 6 horas: 00:00, 06:00, 12:00, 18:00 UTC
+-    - cron: '0 */6 * * *'
++    # A cada 6 horas (UTC): 00:17, 06:17, 12:17, 18:17.
++    # Sem WAL/PITR no Supabase atual, backup completo frequente é a
++    # proteção real: perda máxima teórica de ~6h de dados.
++    - cron: '17 */6 * * *'
++    # Verificação diária de ausência/atraso de backup.
++    - cron: '47 9 * * *'
+   workflow_dispatch:
+-    inputs:
+-      retention_override:
+-        description: 'Sobrescrever retenção (deixe vazio para usar padrão)'
+-        required: false
+-        type: string
+ 
+-env:
+-  NODE_VERSION: '20'
+-  BACKUP_RETENTION_DAYS: 30
+-  BACKUP_RETENTION_WEEKS: 8
+-  BACKUP_RETENTION_MONTHS: 12
++permissions:
++  contents: read
++
++concurrency:
++  group: backup-r2
++  cancel-in-progress: false
+ 
+ jobs:
+   backup:
+-    name: Backup completo do banco
++    if: github.event.schedule != '47 9 * * *'
+     runs-on: ubuntu-latest
+     timeout-minutes: 30
+-
++    defaults:
++      run:
++        working-directory: backend
++    env:
++      DATABASE_URL: ${{ secrets.DATABASE_URL }}
++      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
++      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
++      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
++      R2_BUCKET: ${{ secrets.R2_BUCKET }}
++      BACKUP_CHAVE_CRIPTOGRAFIA: ${{ secrets.BACKUP_CHAVE_CRIPTOGRAFIA }}
++      BACKUP_CHAVE_ID: ${{ vars.BACKUP_CHAVE_ID || 'v1' }}
++      BACKUP_ALERTA_WEBHOOK_URL: ${{ secrets.BACKUP_ALERTA_WEBHOOK_URL }}
+     steps:
+-      - name: Checkout do código
+-        uses: actions/checkout@v4
+-
+-      - name: Configurar Node.js ${{ env.NODE_VERSION }}
+-        uses: actions/setup-node@v4
++      - uses: actions/checkout@v4
++      - uses: actions/setup-node@v4
+         with:
+-          node-version: ${{ env.NODE_VERSION }}
+-          cache: 'npm'
++          node-version: 22
++          cache: npm
+           cache-dependency-path: backend/package-lock.json
+-
+-      - name: Instalar dependências
+-        working-directory: backend
+-        run: npm ci --omit=dev
+-
+-      - name: Instalar cliente PostgreSQL (pg_dump)
+-        run: |
+-          sudo apt-get update
+-          sudo apt-get install -y postgresql-client
+-
+-      - name: Verificar variáveis obrigatórias
++      # Cliente PostgreSQL oficial (pg_dump/pg_restore). A versão do
++      # cliente deve ser >= a do servidor Supabase.
++      - name: Instalar cliente PostgreSQL
+         run: |
+-          echo "Verificando secrets..."
+-          if [ -z "${{ secrets.DATABASE_URL }}" ]; then
+-            echo "ERRO: DATABASE_URL não configurada"
+-            exit 1
+-          fi
+-          if [ -z "${{ secrets.R2_ENDPOINT }}" ]; then
+-            echo "ERRO: R2_ENDPOINT não configurado"
+-            exit 1
+-          fi
+-          if [ -z "${{ secrets.R2_ACCESS_KEY_ID }}" ]; then
+-            echo "ERRO: R2_ACCESS_KEY_ID não configurado"
+-            exit 1
+-          fi
+-          if [ -z "${{ secrets.R2_SECRET_ACCESS_KEY }}" ]; then
+-            echo "ERRO: R2_SECRET_ACCESS_KEY não configurado"
+-            exit 1
+-          fi
+-          if [ -z "${{ secrets.R2_BUCKET }}" ]; then
+-            echo "ERRO: R2_BUCKET não configurado"
+-            exit 1
+-          fi
+-          if [ -z "${{ secrets.BACKUP_CHAVE_CRIPTOGRAFIA }}" ]; then
+-            echo "ERRO: BACKUP_CHAVE_CRIPTOGRAFIA não configurada"
+-            exit 1
+-          fi
+-          echo "Todas as variáveis obrigatórias estão configuradas"
+-
+-      - name: Executar backup
+-        working-directory: backend
++          sudo apt-get update -qq
++          sudo apt-get install -y -qq postgresql-client
++          pg_dump --version
++      - name: Verificar secrets obrigatórios (sem exibir valores)
+         env:
+           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+@@ -81,57 +62,41 @@ jobs:
+           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+           R2_BUCKET: ${{ secrets.R2_BUCKET }}
+           BACKUP_CHAVE_CRIPTOGRAFIA: ${{ secrets.BACKUP_CHAVE_CRIPTOGRAFIA }}
+-          BACKUP_RETENTION_DAYS: ${{ env.BACKUP_RETENTION_DAYS }}
+-          BACKUP_RETENTION_WEEKS: ${{ env.BACKUP_RETENTION_WEEKS }}
+-          BACKUP_RETENTION_MONTHS: ${{ env.BACKUP_RETENTION_MONTHS }}
+         run: |
+-          echo "Iniciando backup..."
+-          npm run criar-backup
+-          echo "Backup concluído com sucesso"
+-
++          faltando=""
++          for nome in DATABASE_URL R2_ENDPOINT R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET BACKUP_CHAVE_CRIPTOGRAFIA; do
++            if [ -z "${!nome}" ]; then faltando="$faltando $nome"; fi
++          done
++          if [ -n "$faltando" ]; then echo "ERRO: secrets faltando:$faltando"; exit 1; fi
++          echo "Todos os secrets obrigatórios estão cadastrados."
++      - run: npm ci --omit=dev
++      - name: Executar backup completo + imagens
++        run: npm run backup
+       - name: Verificar backup recém-criado
+-        working-directory: backend
+-        env:
+-          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+-          BACKUP_CHAVE_CRIPTOGRAFIA: ${{ secrets.BACKUP_CHAVE_CRIPTOGRAFIA }}
+-        run: |
+-          echo "Verificando integridade do backup..."
+-          npm run verificar-backup
+-          echo "Verificação concluída com sucesso"
++        run: npm run verificar-backup
+ 
+-  verificacao-diaria:
+-    name: Verificação diária de backup atrasado
++  verificar:
++    if: github.event.schedule == '47 9 * * *'
+     runs-on: ubuntu-latest
+     timeout-minutes: 10
+-    if: github.event.schedule == '0 0 * * *'
+-
++    defaults:
++      run:
++        working-directory: backend
++    env:
++      DATABASE_URL: ${{ secrets.DATABASE_URL }}
++      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
++      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
++      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
++      R2_BUCKET: ${{ secrets.R2_BUCKET }}
++      BACKUP_CHAVE_CRIPTOGRAFIA: ${{ secrets.BACKUP_CHAVE_CRIPTOGRAFIA }}
++      BACKUP_ALERTA_WEBHOOK_URL: ${{ secrets.BACKUP_ALERTA_WEBHOOK_URL }}
+     steps:
+-      - name: Checkout do código
+-        uses: actions/checkout@v4
+-
+-      - name: Configurar Node.js ${{ env.NODE_VERSION }}
+-        uses: actions/setup-node@v4
++      - uses: actions/checkout@v4
++      - uses: actions/setup-node@v4
+         with:
+-          node-version: ${{ env.NODE_VERSION }}
+-          cache: 'npm'
++          node-version: 22
++          cache: npm
+           cache-dependency-path: backend/package-lock.json
+-
+-      - name: Instalar dependências
+-        working-directory: backend
+-        run: npm ci --omit=dev
+-
+-      - name: Verificar se backup está atrasado
+-        working-directory: backend
+-        env:
+-          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+-        run: |
+-          echo "Verificando atraso de backup..."
+-          npm run verificar-backup -- --max-hours 8
+-          echo "Backup está atualizado"
+-
++      - run: npm ci --omit=dev
++      - name: Alertar se o backup estiver atrasado ou ausente
++        run: npm run verificar-backup
