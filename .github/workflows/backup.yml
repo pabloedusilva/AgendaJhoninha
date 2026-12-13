@@ -59,49 +59,55 @@ jobs:
           echo "IPv6 configurado com sucesso"
 
       - name: Forçar resolução IPv4 via /etc/hosts
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
+          echo "Extraindo hostname do DATABASE_URL..."
+          HOSTNAME=$(echo "$DATABASE_URL" | sed -E 's|postgresql://[^@]+@([^:/]+).*|\1|')
+          echo "Hostname: $HOSTNAME"
+          
           echo "Resolvendo hostname para IPv4..."
           
           # Método 1: dig
           echo "Tentando com dig..."
-          IPV4=$(dig +short A db.ejxfwwrlaoelikzmrits.supabase.co 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -n1)
+          IPV4=$(dig +short A "$HOSTNAME" 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -n1)
           
           if [ -z "$IPV4" ]; then
             echo "dig falhou. Tentando com host..."
             # Método 2: host
-            IPV4=$(host -t A db.ejxfwwrlaoelikzmrits.supabase.co 2>/dev/null | grep "has address" | head -n1 | awk '{print $4}')
+            IPV4=$(host -t A "$HOSTNAME" 2>/dev/null | grep "has address" | head -n1 | awk '{print $4}')
           fi
           
           if [ -z "$IPV4" ]; then
             echo "host falhou. Tentando com nslookup..."
             # Método 3: nslookup
-            IPV4=$(nslookup db.ejxfwwrlaoelikzmrits.supabase.co 2>/dev/null | grep -A1 "Name:" | tail -n1 | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | head -n1)
+            IPV4=$(nslookup "$HOSTNAME" 2>/dev/null | grep -A1 "Name:" | tail -n1 | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | head -n1)
           fi
           
           if [ -z "$IPV4" ]; then
             echo "nslookup falhou. Tentando com getent..."
             # Método 4: getent (força IPv4 via ahostsv4)
-            IPV4=$(getent ahostsv4 db.ejxfwwrlaoelikzmrits.supabase.co 2>/dev/null | head -n1 | awk '{print $1}')
+            IPV4=$(getent ahostsv4 "$HOSTNAME" 2>/dev/null | head -n1 | awk '{print $1}')
           fi
           
           if [ -z "$IPV4" ]; then
-            echo "ERRO: Nenhum método conseguiu resolver IPv4"
+            echo "ERRO: Nenhum método conseguiu resolver IPv4 para $HOSTNAME"
             echo "Tentando mostrar informações de debug:"
             echo "--- dig output ---"
-            dig db.ejxfwwrlaoelikzmrits.supabase.co || true
+            dig "$HOSTNAME" || true
             echo "--- host output ---"
-            host db.ejxfwwrlaoelikzmrits.supabase.co || true
+            host "$HOSTNAME" || true
             echo "--- getent output ---"
-            getent ahosts db.ejxfwwrlaoelikzmrits.supabase.co || true
+            getent ahosts "$HOSTNAME" || true
             exit 1
           fi
           
           echo "IPv4 resolvido: $IPV4"
-          echo "$IPV4 db.ejxfwwrlaoelikzmrits.supabase.co" | sudo tee -a /etc/hosts
+          echo "$IPV4 $HOSTNAME" | sudo tee -a /etc/hosts
           echo "Entrada adicionada ao /etc/hosts:"
-          grep supabase /etc/hosts
+          grep -E "$HOSTNAME|supabase" /etc/hosts
           echo "Testando resolução:"
-          getent hosts db.ejxfwwrlaoelikzmrits.supabase.co
+          getent hosts "$HOSTNAME"
 
       - name: Verificar variáveis obrigatórias
         run: |
