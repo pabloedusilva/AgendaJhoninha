@@ -16,12 +16,10 @@ interface BarbershopProfile {
   telefone: string
   whatsapp: string
   instagram: string
+  instagramAtivo?: boolean
+  whatsappAtivo?: boolean
   endereco: string
 }
-
-// Preferências apenas deste dispositivo (a API não tem esses campos):
-// exibição de Instagram/WhatsApp nos cards e notificações push do navegador.
-const CHAVE_EXIBICAO = 'barbershop_profile_display'
 
 function NavbarStyleSelector() {
   const { navbarStyle, setNavbarStyle } = useNavbarPreference()
@@ -307,12 +305,9 @@ export default function Profile() {
       const carregado = await obterPerfil()
       setProfile(carregado)
       setTempProfile(carregado)
-      const exibicaoRaw = localStorage.getItem(CHAVE_EXIBICAO)
-      if (exibicaoRaw) {
-        const exibicao = JSON.parse(exibicaoRaw)
-        setShowInstagram(exibicao.showInstagram !== false)
-        setShowWhatsapp(exibicao.showWhatsapp !== false)
-      }
+      // Usa os valores do backend se existirem, caso contrário usa true (padrão ativo)
+      setShowInstagram(carregado.instagramAtivo !== false)
+      setShowWhatsapp(carregado.whatsappAtivo !== false)
     } catch (error) {
       setErro(mensagemDeErro(error, 'Não foi possível carregar o perfil.'))
     } finally {
@@ -432,21 +427,32 @@ export default function Profile() {
     }
   }
 
-  const salvarExibicao = (instagram: boolean, whatsapp: boolean) => {
-    localStorage.setItem(
-      CHAVE_EXIBICAO,
-      JSON.stringify({ showInstagram: instagram, showWhatsapp: whatsapp })
-    )
+  const toggleInstagramVisibility = async () => {
+    const novoValor = !showInstagram
+    setShowInstagram(novoValor)
+    try {
+      const salvo = await atualizarPerfil({ instagramAtivo: novoValor })
+      setProfile(salvo)
+      setTempProfile(salvo)
+    } catch (error) {
+      // Reverte em caso de erro
+      setShowInstagram(!novoValor)
+      showError('Erro ao atualizar', mensagemDeErro(error))
+    }
   }
 
-  const toggleInstagramVisibility = () => {
-    setShowInstagram(!showInstagram)
-    salvarExibicao(!showInstagram, showWhatsapp)
-  }
-
-  const toggleWhatsappVisibility = () => {
-    setShowWhatsapp(!showWhatsapp)
-    salvarExibicao(showInstagram, !showWhatsapp)
+  const toggleWhatsappVisibility = async () => {
+    const novoValor = !showWhatsapp
+    setShowWhatsapp(novoValor)
+    try {
+      const salvo = await atualizarPerfil({ whatsappAtivo: novoValor })
+      setProfile(salvo)
+      setTempProfile(salvo)
+    } catch (error) {
+      // Reverte em caso de erro
+      setShowWhatsapp(!novoValor)
+      showError('Erro ao atualizar', mensagemDeErro(error))
+    }
   }
 
   const openEditModal = () => {

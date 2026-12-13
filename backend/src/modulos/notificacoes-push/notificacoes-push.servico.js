@@ -96,13 +96,78 @@ async function limitarInscricoesDaPessoa(tipo, telefone, administradorId) {
 }
 
 /**
+ * Envia notificação de boas-vindas confirmando a ativação das notificações.
+ * Executado de forma assíncrona sem bloquear o registro.
+ */
+async function enviarNotificacaoBoasVindas(dono, inscricao) {
+  if (!garantirVapid()) return
+
+  const mensagem = dono.tipo === 'cliente'
+    ? {
+        titulo: '🎉 Notificações Ativadas!',
+        corpo: 'Você receberá atualizações sobre seus agendamentos na Jhoninha do Corte.',
+        icone: '/assets/images/logos/jhoninhadocorte.png',
+        badge: '/assets/images/logos/jhoninhadocorte.png',
+      }
+    : {
+        titulo: '🎉 Notificações Ativadas!',
+        corpo: 'Você receberá alertas sobre novos agendamentos e cancelamentos.',
+        icone: '/assets/images/logos/jhoninhadocorte.png',
+        badge: '/assets/images/logos/jhoninhadocorte.png',
+      }
+
+  const payload = JSON.stringify({
+    title: mensagem.titulo,
+    body: mensagem.corpo,
+    icon: mensagem.icone,
+    badge: mensagem.badge,
+    tag: 'boas-vindas',
+    requireInteraction: false,
+    data: {
+      url: dono.tipo === 'cliente' ? '/' : '/agendamentos',
+      tipo: 'boas_vindas',
+    },
+  })
+
+  const assinatura = {
+    endpoint: inscricao.endpoint,
+    keys: { p256dh: inscricao.keys.p256dh, auth: inscricao.keys.auth },
+  }
+
+  const opcoes = {
+    TTL: 60 * 60, // 1 hora
+    urgency: 'normal',
+    topic: 'boas-vindas',
+  }
+
+  try {
+    await webpush.sendNotification(assinatura, payload, opcoes)
+  } catch (erro) {
+    // Falha silenciosa: não impede o registro
+    console.error(
+      `Falha ao enviar boas-vindas para ${endpointResumido(inscricao.endpoint)}:`,
+      erro?.statusCode ?? erro?.message ?? 'erro desconhecido',
+    )
+  }
+}
+
+/**
  * Registra (ou atualiza) a inscrição de um aparelho.
  * `dono` é { tipo: 'cliente', telefone } ou
  * { tipo: 'admin', administradorId }.
+ * 
+ * Envia notificação de boas-vindas para confirmar ativação.
  */
 export async function registrarInscricao(dono, inscricao, userAgent) {
   const telefone = dono.tipo === 'cliente' ? dono.telefone : null
   const administradorId = dono.tipo === 'admin' ? dono.administradorId : null
+
+  // Verifica se é uma inscrição nova ou reativação
+  const { rows: existentes } = await consultar(
+    `SELECT id, ativa FROM inscricoes_push WHERE endpoint = $1`,
+    [inscricao.endpoint],
+  )
+  const ehNovaInscricao = existentes.length === 0 || !existentes[0].ativa
 
   await consultar(
     `INSERT INTO inscricoes_push
@@ -136,6 +201,12 @@ export async function registrarInscricao(dono, inscricao, userAgent) {
     ],
   )
   await limitarInscricoesDaPessoa(dono.tipo, telefone, administradorId)
+  
+  // Envia notificação de boas-vindas apenas para novas inscrições
+  if (ehNovaInscricao) {
+    enviarNotificacaoBoasVindas(dono, inscricao).catch(() => {})
+  }
+  
   return { inscrito: true, configurado: pushConfigurado() }
 }
 

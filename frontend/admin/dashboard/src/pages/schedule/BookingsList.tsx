@@ -23,7 +23,7 @@ type FiltroStatus = Booking['status']
 
 export default function BookingsList() {
   const navigate = useNavigate()
-  const { showSuccess, showError } = useNotification()
+  const { showSuccess, showError, showWarning } = useNotification()
   const [bookings, setBookings] = useState<Booking[]>([])
   const [filter, setFilter] = useState<FiltroStatus>('scheduled')
   const [dataSelecionada, setDataSelecionada] = useState(hojeLocal())
@@ -80,6 +80,18 @@ export default function BookingsList() {
     () => bookings.filter((b) => b.status === filter),
     [bookings, filter],
   )
+
+  // Contador de agendamentos por status
+  const bookingsStats = useMemo(() => {
+    const stats = {
+      total: bookings.length,
+      scheduled: bookings.filter((b) => b.status === 'scheduled').length,
+      completed: bookings.filter((b) => b.status === 'completed').length,
+      cancelled: bookings.filter((b) => b.status === 'cancelled').length,
+      no_show: bookings.filter((b) => b.status === 'no_show').length,
+    }
+    return stats
+  }, [bookings])
 
   // Agendamento em andamento (próximo confirmado de hoje)
   const currentBooking = useMemo(() => {
@@ -210,7 +222,16 @@ export default function BookingsList() {
         setDataSelecionada(criado.data)
       }
     } catch (error) {
-      showError('Erro ao agendar', mensagemDeErro(error))
+      // Tratamento específico para conflito de horário
+      const mensagem = mensagemDeErro(error)
+      if (mensagem.includes('horário') && (mensagem.includes('ocupado') || mensagem.includes('indisponível'))) {
+        showWarning(
+          'Horário Indisponível',
+          `Já existe um agendamento para ${formNovo.data.split('-').reverse().join('/')} às ${formNovo.hora}. Escolha outro horário disponível.`
+        )
+      } else {
+        showError('Erro ao agendar', mensagem)
+      }
     } finally {
       setSalvandoNovo(false)
     }
@@ -272,6 +293,63 @@ export default function BookingsList() {
           </button>
         </div>
       </div>
+
+      {/* Stats Counter - Contador sutil de agendamentos */}
+      {!isLoading && bookingsStats.total > 0 && (
+        <div className="animate-fade-in-delayed grid grid-cols-2 sm:grid-cols-4 gap-4 md:gap-6">
+          {/* Total */}
+          <div className="stat-card card-hover group">
+            <div className="flex items-start justify-between min-h-[2.5rem]">
+              <p className="text-text-dim text-sm leading-tight">Total</p>
+              <div className="text-text-dim group-hover:scale-110 transition-transform flex-shrink-0">
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                </svg>
+              </div>
+            </div>
+            <p className="text-3xl font-bold text-text whitespace-nowrap">{bookingsStats.total}</p>
+          </div>
+          
+          {/* Agendados */}
+          <div className="stat-card card-hover group">
+            <div className="flex items-start justify-between min-h-[2.5rem]">
+              <p className="text-text-dim text-sm leading-tight">Agendados</p>
+              <div className="text-blue-400 group-hover:scale-110 transition-transform flex-shrink-0">
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+              </div>
+            </div>
+            <p className="text-3xl font-bold text-text whitespace-nowrap">{bookingsStats.scheduled}</p>
+          </div>
+          
+          {/* Concluídos */}
+          <div className="stat-card card-hover group">
+            <div className="flex items-start justify-between min-h-[2.5rem]">
+              <p className="text-text-dim text-sm leading-tight">Concluídos</p>
+              <div className="text-green-400 group-hover:scale-110 transition-transform flex-shrink-0">
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+              </div>
+            </div>
+            <p className="text-3xl font-bold text-text whitespace-nowrap">{bookingsStats.completed}</p>
+          </div>
+          
+          {/* Cancelados */}
+          <div className="stat-card card-hover group">
+            <div className="flex items-start justify-between min-h-[2.5rem]">
+              <p className="text-text-dim text-sm leading-tight">Cancelados</p>
+              <div className="text-red-400 group-hover:scale-110 transition-transform flex-shrink-0">
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </div>
+            </div>
+            <p className="text-3xl font-bold text-text whitespace-nowrap">{bookingsStats.cancelled + bookingsStats.no_show}</p>
+          </div>
+        </div>
+      )}
 
       {/* Status Filter - Rounded Buttons */}
       <div className="animate-fade-in-delayed overflow-x-auto scrollbar-hide -mx-4 px-4 md:mx-0 md:px-0">

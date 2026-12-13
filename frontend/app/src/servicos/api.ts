@@ -130,6 +130,11 @@ function invalidarCache(prefixo: string): void {
   }
 }
 
+/** Invalida o cache da loja, forçando busca fresca na próxima chamada */
+export function invalidarCacheLoja(): void {
+  invalidarCache('loja')
+}
+
 async function requisitar<T>(caminho: string, opcoes?: RequestInit): Promise<T> {
   let resposta: Response
   try {
@@ -161,7 +166,8 @@ async function requisitar<T>(caminho: string, opcoes?: RequestInit): Promise<T> 
 
 /** Dados da loja: nome, contatos, se está aberta agora e horários da semana. */
 export function buscarLoja(): Promise<Loja> {
-  return requisitarComCache('loja', 60_000, () => requisitar<Loja>('/api/publico/loja'))
+  // Cache curto de 5s para refletir mudanças de toggles rapidamente
+  return requisitarComCache('loja', 5_000, () => requisitar<Loja>('/api/publico/loja'))
 }
 
 export function buscarBarbeiros(): Promise<Barbeiro[]> {

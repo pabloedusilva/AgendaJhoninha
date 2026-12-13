@@ -120,15 +120,26 @@ export async function criarAgendamento({ barbeiroId, servicoId, data, hora, clie
  * 2. Agendamentos passados ordenados do mais recente ao mais antigo
  * 
  * Isso garante que o cliente veja primeiro o que está por vir.
+ * Usa duas CTEs para separar futuros e passados, resolvendo o problema de tipos.
  */
 export async function listarAgendamentosDoCliente(telefone) {
   const agora = new Date().toISOString()
   const { rows } = await consultar(
-    `${SELECAO_AGENDAMENTO} 
-     WHERE c.telefone = $1 
-     ORDER BY 
-       CASE WHEN a.inicio >= $2 THEN 0 ELSE 1 END,
-       CASE WHEN a.inicio >= $2 THEN a.inicio ELSE -EXTRACT(EPOCH FROM a.inicio) END
+    `WITH futuros AS (
+       ${SELECAO_AGENDAMENTO} 
+       WHERE c.telefone = $1 AND a.inicio >= $2::timestamptz
+       ORDER BY a.inicio ASC
+       LIMIT 100
+     ),
+     passados AS (
+       ${SELECAO_AGENDAMENTO} 
+       WHERE c.telefone = $1 AND a.inicio < $2::timestamptz
+       ORDER BY a.inicio DESC
+       LIMIT 100
+     )
+     SELECT * FROM futuros
+     UNION ALL
+     SELECT * FROM passados
      LIMIT 100`,
     [telefone, agora],
   )

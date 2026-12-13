@@ -1,18 +1,9 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Bell, BellOff, Eye, EyeOff, Lock, User, Edit3, Save } from 'lucide-react'
+import { Eye, EyeOff, Lock, User, Edit3, Save } from 'lucide-react'
 import { useNotification } from '../../contexts/NotificationContext'
 import { useAuth } from '../../app/providers/AuthProvider'
 import { mensagemDeErro, trocarSenha } from '../../lib/api'
-import {
-  appInstalado,
-  ativarPush,
-  desativarPush,
-  ehIOS,
-  estadoPush,
-  pushSuportado,
-  type EstadoPush,
-} from '../../lib/notificacoesPush'
 
 export default function Account() {
   const { showSuccess, showError } = useNotification()
@@ -33,37 +24,6 @@ export default function Account() {
   useEffect(() => {
     document.title = 'Agenda Jhoninha | Minha Conta'
   }, [])
-
-  // Notificações push neste aparelho (Web Push).
-  const [estadoNotificacoes, setEstadoNotificacoes] = useState<EstadoPush>(() =>
-    pushSuportado() ? 'desativado' : 'nao_suportado',
-  )
-  const [processandoPush, setProcessandoPush] = useState(false)
-
-  useEffect(() => {
-    estadoPush().then(setEstadoNotificacoes).catch(() => {})
-  }, [])
-
-  const alternarNotificacoes = async () => {
-    setProcessandoPush(true)
-    try {
-      const novoEstado =
-        estadoNotificacoes === 'ativado' ? await desativarPush() : await ativarPush()
-      setEstadoNotificacoes(novoEstado)
-      if (novoEstado === 'ativado') {
-        showSuccess('Notificações ativadas!', 'Você será avisado de novos agendamentos e cancelamentos.')
-      } else if (novoEstado === 'negado') {
-        showError('Permissão negada', 'Libere as notificações nas configurações do navegador.')
-      } else if (novoEstado === 'nao_configurado') {
-        showError('Push não configurado', 'Configure as chaves VAPID no servidor para ativar.')
-      }
-    } catch (error) {
-      showError('Não foi possível alterar as notificações', mensagemDeErro(error))
-      estadoPush().then(setEstadoNotificacoes).catch(() => {})
-    } finally {
-      setProcessandoPush(false)
-    }
-  }
 
   const handlePasswordEdit = () => {
     setCurrentPassword('')
@@ -287,54 +247,6 @@ export default function Account() {
               />
             </div>
           )}
-        </div>
-
-        {/* Notificações push */}
-        <div className="card">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-gold/10 border border-gold/20 flex items-center justify-center text-gold">
-                {estadoNotificacoes === 'ativado' ? (
-                  <Bell className="w-5 h-5" />
-                ) : (
-                  <BellOff className="w-5 h-5" />
-                )}
-              </div>
-              <div>
-                <h3 className="text-lg font-semibold text-text">Notificações no aparelho</h3>
-                <p className="text-xs text-text-dim">
-                  {estadoNotificacoes === 'ativado'
-                    ? 'Ativadas: novos agendamentos e cancelamentos chegam na hora.'
-                    : estadoNotificacoes === 'negado'
-                      ? 'Bloqueadas no navegador. Libere nas configurações do site.'
-                      : estadoNotificacoes === 'nao_configurado'
-                        ? 'Servidor sem chaves VAPID configuradas.'
-                        : ehIOS() && !appInstalado() && !pushSuportado()
-                          ? 'No iPhone, instale o painel na tela inicial para ativar.'
-                          : estadoNotificacoes === 'nao_suportado'
-                            ? 'Este navegador não suporta notificações push.'
-                            : 'Receba aviso na hora quando um cliente agendar ou cancelar.'}
-                </p>
-              </div>
-            </div>
-            {(estadoNotificacoes === 'ativado' || estadoNotificacoes === 'desativado') && (
-              <button
-                onClick={alternarNotificacoes}
-                disabled={processandoPush}
-                className={
-                  estadoNotificacoes === 'ativado'
-                    ? 'flex items-center gap-2 px-4 py-2 rounded-full border border-red-500/30 text-red-400 font-semibold hover:bg-red-500/5 transition-all disabled:opacity-50'
-                    : 'btn btn-primary'
-                }
-              >
-                {processandoPush
-                  ? 'Aguarde...'
-                  : estadoNotificacoes === 'ativado'
-                    ? 'Desativar'
-                    : 'Ativar notificações'}
-              </button>
-            )}
-          </div>
         </div>
 
         {/* Informação de Segurança */}
