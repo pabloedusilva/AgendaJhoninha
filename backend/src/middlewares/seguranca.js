@@ -126,6 +126,13 @@ export const limiteInscricaoPush = rateLimit({
 export function exigirOrigemPermitida(requisicao, _resposta, proximo) {
   const origem = requisicao.get('origin')
   if (origem && !ambiente.CORS_ORIGENS.includes(origem.replace(/\/$/, ''))) {
+    // Diagnóstico sem segredos: origem fora da allowlist é a causa
+    // clássica de "desloga no F5" (o cookie nem é aceito/enviado).
+    // O log mostra o valor exato que precisa entrar em CORS_ORIGENS.
+    console.warn(
+      `[seguranca] Origin fora da allowlist em ${requisicao.method} ${requisicao.path}: ` +
+        `${origem} — confira CORS_ORIGENS no Render (origens configuradas: ${ambiente.CORS_ORIGENS.join(', ')})`,
+    )
     return proximo(new ErroAplicacao(403, 'origem_nao_permitida', 'Origem não permitida.'))
   }
   return proximo()

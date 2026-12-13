@@ -30,6 +30,16 @@ describe('sessão persistente ("manter conectado")', () => {
     assert.ok(opcoes.maxAge <= 30 * 24 * 60 * 60 * 1000)
   })
 
+  it('requisição HTTPS gera cookie cross-site mesmo sem NODE_ENV=production', () => {
+    // Sem isso, faltar NODE_ENV no Render faria o cookie nascer Lax
+    // sem Secure e o navegador nunca o enviaria no F5 cross-site.
+    const opcoes = opcoesCookieRefresh({ persistente: true, requisicaoSegura: true })
+    assert.equal(opcoes.secure, true)
+    assert.equal(opcoes.sameSite, 'none')
+    assert.equal(opcoes.partitioned, true)
+    assert.equal(opcoes.httpOnly, true)
+  })
+
   it('sem manter conectado, o cookie é de sessão (sem maxAge)', () => {
     const opcoes = opcoesCookieRefresh({ persistente: false })
     assert.equal(opcoes.httpOnly, true)

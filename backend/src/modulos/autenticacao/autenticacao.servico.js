@@ -64,13 +64,22 @@ export function expiracaoNovaSessao(manterConectado, agora = Date.now()) {
  * Persistente: maxAge até o prazo absoluto da sessão.
  * Curta: sem maxAge (cookie de sessão, some ao fechar o navegador).
  */
-export function opcoesCookieRefresh({ persistente = true, expiraEm = null } = {}) {
+export function opcoesCookieRefresh({ persistente = true, expiraEm = null, requisicaoSegura = false } = {}) {
+  // HTTPS de verdade (Render atrás de proxy, com trust proxy) ou
+  // produção declarada: cookie cross-site. Não depender só do
+  // NODE_ENV: se ele faltar no painel do Render, um cookie Lax sem
+  // Secure nunca seria enviado pelo navegador no fetch cross-site
+  // e o F5 deslogaria mesmo com a sessão válida no banco.
+  const crossSite = ambiente.producao || requisicaoSegura
   const opcoes = {
     httpOnly: true,
-    secure: ambiente.producao,
+    secure: crossSite,
     // Frontend e backend em domínios diferentes no Render exigem
     // SameSite=None; a defesa CSRF é a verificação de Origin.
-    sameSite: ambiente.producao ? 'none' : 'lax',
+    // Partitioned (CHIPS) mantém o cookie utilizável mesmo com
+    // cookies de terceiros bloqueados no navegador.
+    sameSite: crossSite ? 'none' : 'lax',
+    ...(crossSite ? { partitioned: true } : {}),
     path: '/api/admin/autenticacao',
   }
   if (persistente) {

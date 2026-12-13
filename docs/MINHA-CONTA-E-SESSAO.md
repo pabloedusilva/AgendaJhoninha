@@ -145,3 +145,29 @@ O que foi feito no lugar, que é o padrão seguro:
 - Sessões criadas antes desta mudança continuam válidas até
   expirarem ou serem revogadas; o comportamento novo vale
   para os próximos logins.
+
+## Atualização 2026-12-13 — "ainda desloga no F5"
+
+Causa comprovada: a branch ainda não tinha sido mergeada
+(`develop` em `615444b`, `main` em `3078663`, nenhum PR da
+branch), então o painel em produção seguia com o código antigo
+e o F5 continuava deslogando. A correção só passa a valer
+depois do merge, da migration e do deploy (passos acima).
+
+Reforços aplicados na branch para funcionar mesmo com
+configuração imperfeita no Render:
+
+- o cookie de sessão nasce cross-site (`Secure`,
+  `SameSite=None`, `Partitioned`) sempre que a requisição chega
+  por HTTPS, mesmo se `NODE_ENV` não estiver `production` no
+  painel do Render;
+- se a Origin do painel não estiver em `CORS_ORIGENS`, o log da
+  API mostra a origem exata recusada e as origens configuradas,
+  para corrigir sem adivinhar;
+- na subida em produção, a API avisa no log se `CORS_ORIGENS`
+  só tiver localhost (variável não preenchida).
+
+Formato esperado de `CORS_ORIGENS` no serviço da API:
+`https://<url-do-app>,https://<url-do-admin>` — URLs completas,
+separadas por vírgula, sem barra no final. Confira as URLs em
+Render → serviço do app/admin → URL pública de cada um.

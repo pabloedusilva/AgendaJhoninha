@@ -87,11 +87,18 @@ function lerCookie(requisicao, nome) {
   return undefined
 }
 
-function responderSessao(resposta, sessao) {
+function responderSessao(requisicao, resposta, sessao) {
   resposta.cookie(
     NOME_COOKIE_REFRESH,
     sessao.refreshToken,
-    opcoesCookieRefresh({ persistente: sessao.persistente, expiraEm: sessao.expiraEm }),
+    opcoesCookieRefresh({
+      persistente: sessao.persistente,
+      expiraEm: sessao.expiraEm,
+      // Atrás do proxy do Render, requisicao.secure reflete o HTTPS
+      // original (trust proxy): o cookie nasce cross-site mesmo se
+      // NODE_ENV não estiver como production no painel.
+      requisicaoSegura: requisicao.secure,
+    }),
   )
   resposta.json({ accessToken: sessao.accessToken, administrador: sessao.administrador })
 }
@@ -104,7 +111,7 @@ rotasAdmin.post(
   exigirOrigemPermitida,
   assincrono(async (requisicao, resposta) => {
     const { usuario, senha, manterConectado } = esquemaLogin.parse(requisicao.body)
-    responderSessao(resposta, await login(usuario, senha, { manterConectado }))
+    responderSessao(requisicao, resposta, await login(usuario, senha, { manterConectado }))
   }),
 )
 
@@ -113,7 +120,7 @@ rotasAdmin.post(
   limiteSessao,
   exigirOrigemPermitida,
   assincrono(async (requisicao, resposta) => {
-    responderSessao(resposta, await renovarSessao(lerCookie(requisicao, NOME_COOKIE_REFRESH)))
+    responderSessao(requisicao, resposta, await renovarSessao(lerCookie(requisicao, NOME_COOKIE_REFRESH)))
   }),
 )
 
@@ -123,7 +130,10 @@ rotasAdmin.post(
   exigirOrigemPermitida,
   assincrono(async (requisicao, resposta) => {
     await logout(lerCookie(requisicao, NOME_COOKIE_REFRESH))
-    resposta.clearCookie(NOME_COOKIE_REFRESH, { ...opcoesCookieRefresh(), maxAge: undefined })
+    resposta.clearCookie(NOME_COOKIE_REFRESH, {
+      ...opcoesCookieRefresh({ requisicaoSegura: requisicao.secure }),
+      maxAge: undefined,
+    })
     resposta.status(204).end()
   }),
 )
@@ -145,6 +155,7 @@ rotasAdmin.put(
   assincrono(async (requisicao, resposta) => {
     const { senhaAtual, novaSenha } = esquemaTrocarSenha.parse(requisicao.body)
     responderSessao(
+      requisicao,
       resposta,
       await trocarSenha(
         requisicao.administrador.id,
@@ -163,6 +174,7 @@ rotasAdmin.put(
   assincrono(async (requisicao, resposta) => {
     const { novoUsuario, senhaAtual } = esquemaTrocarUsuario.parse(requisicao.body)
     responderSessao(
+      requisicao,
       resposta,
       await trocarUsuario(
         requisicao.administrador.id,
