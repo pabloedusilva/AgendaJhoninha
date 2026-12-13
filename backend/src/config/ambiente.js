@@ -12,6 +12,14 @@ const esquemaAmbiente = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   DATABASE_URL: z.string().url('DATABASE_URL inválida'),
   DATABASE_CA_CERT: z.string().optional(),
+  // Pool enxuto de propósito: a API roda numa instância só e o Supabase
+  // (pooler) tem limite de conexões. Poucas conexões bem reutilizadas
+  // atendem melhor do que muitas abertas ao mesmo tempo; requisições
+  // além do pool aguardam na fila em vez de derrubar o banco.
+  DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(20).default(5),
+  // Teto de duração de qualquer consulta: query travada é cancelada
+  // pelo banco e devolve a conexão ao pool em vez de segurá-la.
+  DATABASE_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(60_000).default(10_000),
   JWT_SECRET: z.string().min(32, 'JWT_SECRET deve ter pelo menos 32 caracteres'),
   JWT_EXPIRA_EM: z.string().default('15m'),
   REFRESH_TOKEN_DIAS: z.coerce.number().int().min(1).max(30).default(7),

@@ -5,7 +5,7 @@
  */
 import { Router } from 'express'
 import { assincrono } from '../middlewares/erros.js'
-import { limiteAgendamento } from '../middlewares/seguranca.js'
+import { limiteAgendamento, limiteLeituraPublica } from '../middlewares/seguranca.js'
 import { listarBarbeiros, listarServicos, resumoPublico } from '../modulos/catalogo/catalogo.servico.js'
 import { horariosDoDia } from '../modulos/disponibilidade/disponibilidade.servico.js'
 import {
@@ -18,23 +18,37 @@ import { z } from 'zod'
 
 export const rotasPublicas = Router()
 
+// Catálogo público muda raramente: navegador/CDN podem reutilizar a
+// resposta por 30s (e servir a anterior por mais 60s enquanto
+// revalidam), tirando carga repetida da API e do banco. O ETag do
+// Express continua valendo para revalidação barata (304).
+function cachePublico(resposta, segundos = 30) {
+  resposta.set('Cache-Control', `public, max-age=${segundos}, stale-while-revalidate=60`)
+}
+
 rotasPublicas.get(
   '/loja',
+  limiteLeituraPublica,
   assincrono(async (_requisicao, resposta) => {
+    cachePublico(resposta)
     resposta.json(await resumoPublico())
   }),
 )
 
 rotasPublicas.get(
   '/barbeiros',
+  limiteLeituraPublica,
   assincrono(async (_requisicao, resposta) => {
+    cachePublico(resposta)
     resposta.json({ barbeiros: await listarBarbeiros() })
   }),
 )
 
 rotasPublicas.get(
   '/servicos',
+  limiteLeituraPublica,
   assincrono(async (_requisicao, resposta) => {
+    cachePublico(resposta)
     resposta.json({ servicos: await listarServicos() })
   }),
 )
@@ -47,8 +61,12 @@ const esquemaDisponibilidade = z.object({
 
 rotasPublicas.get(
   '/disponibilidade',
+  limiteLeituraPublica,
   assincrono(async (requisicao, resposta) => {
     const consulta = esquemaDisponibilidade.parse(requisicao.query)
+    // Grade muda com agendamentos: cache curtíssimo, só para absorver
+    // rajadas idênticas; a criação sempre valida no banco.
+    cachePublico(resposta, 5)
     resposta.json(await horariosDoDia(consulta))
   }),
 )
@@ -65,7 +83,7 @@ rotasPublicas.post(
 
 rotasPublicas.get(
   '/agendamentos',
-  limiteAgendamento,
+  limiteLeituraPublica,
   assincrono(async (requisicao, resposta) => {
     const { telefone: numero } = z.object({ telefone }).parse(requisicao.query)
     resposta.json({ agendamentos: await listarAgendamentosDoCliente(numero) })

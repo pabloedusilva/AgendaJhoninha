@@ -262,7 +262,49 @@ async function executar<T>(caminho: string, opcoes: OpcoesRequisicao): Promise<T
   return dados as T
 }
 
+let renovacaoEmAndamento: Promise<Sessao> | null = null
+
+// Cache curto + coalescência de GETs idênticos: navegar entre telas
+// do painel não refaz as mesmas chamadas, e rajadas simultâneas
+// (abertura do painel, StrictMode em dev) viram uma requisição só.
+// Qualquer escrita limpa o cache, então o painel nunca mostra dado
+// velho do que ele mesmo alterou.
+const cacheLeituras = new Map<string, { valor: unknown; expiraEm: number }>()
+const leiturasEmAndamento = new Map<string, Promise<unknown>>()
+
+function ttlDaLeitura(caminho: string): number {
+  if (/^\/api\/admin\/(barbeiros|servicos|perfil|bloqueios)(\/|\?|$)/.test(caminho)) return 30_000
+  if (caminho.startsWith('/api/admin/estatisticas')) return 15_000
+  return 0 // agendamentos/notificações: só coalescência, sem prazo
+}
+
 async function requisicao<T>(caminho: string, opcoes: OpcoesRequisicao = {}): Promise<T> {
+  const metodo = opcoes.metodo ?? 'GET'
+  if (metodo !== 'GET') {
+    cacheLeituras.clear()
+    return requisicaoSemCache<T>(caminho, opcoes)
+  }
+  const entrada = cacheLeituras.get(caminho)
+  if (entrada && entrada.expiraEm > Date.now()) return entrada.valor as T
+  const pendente = leiturasEmAndamento.get(caminho)
+  if (pendente) return pendente as Promise<T>
+  const promessa = requisicaoSemCache<T>(caminho, opcoes)
+    .then((valor) => {
+      const ttl = ttlDaLeitura(caminho)
+      if (ttl > 0) cacheLeituras.set(caminho, { valor, expiraEm: Date.now() + ttl })
+      return valor
+    })
+    .finally(() => leiturasEmAndamento.delete(caminho))
+  leiturasEmAndamento.set(caminho, promessa)
+  return promessa
+}
+
+async function requisicaoSemCache<T>(caminho: string, opcoes: OpcoesRequisicao = {}): Promise<T> {
+  // Se uma renovação de sessão já está em andamento, aguarda ela em
+  // vez de disparar com o token vencido e gerar 401 + repetição.
+  if (opcoes.autenticado !== false && renovacaoEmAndamento) {
+    await renovacaoEmAndamento.catch(() => undefined)
+  }
   try {
     return await executar<T>(caminho, opcoes)
   } catch (erro) {
@@ -287,8 +329,6 @@ async function requisicao<T>(caminho: string, opcoes: OpcoesRequisicao = {}): Pr
 // ---------------------------------------------------------------------------
 // Autenticação
 // ---------------------------------------------------------------------------
-
-let renovacaoEmAndamento: Promise<Sessao> | null = null
 
 export async function entrar(usuario: string, senha: string): Promise<Sessao> {
   const sessao = await executar<Sessao>('/api/admin/autenticacao/login', {
@@ -536,6 +576,11 @@ export async function listarNotificacoes(): Promise<NotificacaoApi[]> {
 
 export async function marcarNotificacaoLida(id: string): Promise<void> {
   await requisicao<void>(`/api/admin/notificacoes/${id}/lida`, { metodo: 'PATCH' })
+}
+
+/** Marca todas as não lidas numa única chamada (antes: N simultâneas). */
+export async function marcarTodasNotificacoesLidas(): Promise<void> {
+  await requisicao<void>('/api/admin/notificacoes/lidas', { metodo: 'PATCH' })
 }
 
 export async function obterEstatisticas(): Promise<EstatisticasApi> {
