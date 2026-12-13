@@ -24,9 +24,9 @@
     "seed": "node --env-file=.env scripts/seed.js",
     "start": "node --env-file=.env src/servidor.js",
     "test": "node --env-file=testes/ambiente-teste.env --test testes/*.test.js",
-    "backup": "node --env-file-if-exists=.env scripts/backup.js",
-    "restaurar-backup": "node --env-file-if-exists=.env scripts/restaurar-backup.js",
-    "verificar-backup": "node --env-file-if-exists=.env scripts/verificar-backup.js"
+    "criar-backup": "node scripts/criar-backup.js",
+    "verificar-backup": "node scripts/verificar-backup.js",
+    "restaurar-backup": "node scripts/restaurar-backup.js"
   },
   "type": "module",
   "version": "1.0.0"
