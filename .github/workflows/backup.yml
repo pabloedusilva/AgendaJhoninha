@@ -102,21 +102,6 @@ jobs:
           npm run verificar-backup
           echo "Verificação concluída com sucesso"
 
-      - name: Notificar falha (webhook)
-        if: ${{ failure() && secrets.BACKUP_ALERTA_WEBHOOK_URL }}
-        env:
-          WEBHOOK_URL: ${{ secrets.BACKUP_ALERTA_WEBHOOK_URL }}
-        run: |
-          curl -X POST "$WEBHOOK_URL" \
-            -H "Content-Type: application/json" \
-            -d '{
-              "tipo": "backup_falhou",
-              "repositorio": "${{ github.repository }}",
-              "workflow": "${{ github.workflow }}",
-              "run_id": "${{ github.run_id }}",
-              "timestamp": "${{ github.event.head_commit.timestamp }}"
-            }' || true
-
   verificacao-diaria:
     name: Verificação diária de backup atrasado
     runs-on: ubuntu-latest
@@ -150,16 +135,3 @@ jobs:
           npm run verificar-backup -- --max-hours 8
           echo "Backup está atualizado"
 
-      - name: Notificar atraso (webhook)
-        if: ${{ failure() && secrets.BACKUP_ALERTA_WEBHOOK_URL }}
-        env:
-          WEBHOOK_URL: ${{ secrets.BACKUP_ALERTA_WEBHOOK_URL }}
-        run: |
-          curl -X POST "$WEBHOOK_URL" \
-            -H "Content-Type: application/json" \
-            -d '{
-              "tipo": "backup_atrasado",
-              "repositorio": "${{ github.repository }}",
-              "max_horas": 8,
-              "timestamp": "${{ github.event.head_commit.timestamp }}"
-            }' || true
