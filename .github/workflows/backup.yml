@@ -47,30 +47,30 @@ jobs:
         run: |
           echo "Verificando secrets..."
           if [ -z "${{ secrets.DATABASE_URL }}" ]; then
-            echo "❌ DATABASE_URL não configurada"
+            echo "ERRO: DATABASE_URL não configurada"
             exit 1
           fi
           if [ -z "${{ secrets.R2_ENDPOINT }}" ]; then
-            echo "❌ R2_ENDPOINT não configurado"
+            echo "ERRO: R2_ENDPOINT não configurado"
             exit 1
           fi
           if [ -z "${{ secrets.R2_ACCESS_KEY_ID }}" ]; then
-            echo "❌ R2_ACCESS_KEY_ID não configurado"
+            echo "ERRO: R2_ACCESS_KEY_ID não configurado"
             exit 1
           fi
           if [ -z "${{ secrets.R2_SECRET_ACCESS_KEY }}" ]; then
-            echo "❌ R2_SECRET_ACCESS_KEY não configurado"
+            echo "ERRO: R2_SECRET_ACCESS_KEY não configurado"
             exit 1
           fi
           if [ -z "${{ secrets.R2_BUCKET }}" ]; then
-            echo "❌ R2_BUCKET não configurado"
+            echo "ERRO: R2_BUCKET não configurado"
             exit 1
           fi
           if [ -z "${{ secrets.BACKUP_CHAVE_CRIPTOGRAFIA }}" ]; then
-            echo "❌ BACKUP_CHAVE_CRIPTOGRAFIA não configurada"
+            echo "ERRO: BACKUP_CHAVE_CRIPTOGRAFIA não configurada"
             exit 1
           fi
-          echo "✅ Todas as variáveis obrigatórias estão configuradas"
+          echo "Todas as variáveis obrigatórias estão configuradas"
 
       - name: Executar backup
         working-directory: backend
@@ -85,9 +85,9 @@ jobs:
           BACKUP_RETENTION_WEEKS: ${{ env.BACKUP_RETENTION_WEEKS }}
           BACKUP_RETENTION_MONTHS: ${{ env.BACKUP_RETENTION_MONTHS }}
         run: |
-          echo "🔄 Iniciando backup..."
+          echo "Iniciando backup..."
           npm run criar-backup
-          echo "✅ Backup concluído"
+          echo "Backup concluído com sucesso"
 
       - name: Verificar backup recém-criado
         working-directory: backend
@@ -98,9 +98,9 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           BACKUP_CHAVE_CRIPTOGRAFIA: ${{ secrets.BACKUP_CHAVE_CRIPTOGRAFIA }}
         run: |
-          echo "🔍 Verificando integridade do backup..."
+          echo "Verificando integridade do backup..."
           npm run verificar-backup
-          echo "✅ Verificação concluída"
+          echo "Verificação concluída com sucesso"
 
       - name: Notificar falha (webhook)
         if: failure() && secrets.BACKUP_ALERTA_WEBHOOK_URL != ''
@@ -146,9 +146,9 @@ jobs:
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
         run: |
-          echo "🔍 Verificando atraso de backup..."
+          echo "Verificando atraso de backup..."
           npm run verificar-backup -- --max-hours 8
-          echo "✅ Backup está atualizado"
+          echo "Backup está atualizado"
 
       - name: Notificar atraso (webhook)
         if: failure() && secrets.BACKUP_ALERTA_WEBHOOK_URL != ''
