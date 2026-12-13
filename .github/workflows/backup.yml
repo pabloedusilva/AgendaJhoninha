@@ -103,7 +103,7 @@ jobs:
           echo "Verificação concluída com sucesso"
 
       - name: Notificar falha (webhook)
-        if: failure() && secrets.BACKUP_ALERTA_WEBHOOK_URL != ''
+        if: failure() && secrets.BACKUP_ALERTA_WEBHOOK_URL
         env:
           WEBHOOK_URL: ${{ secrets.BACKUP_ALERTA_WEBHOOK_URL }}
         run: |
@@ -151,7 +151,7 @@ jobs:
           echo "Backup está atualizado"
 
       - name: Notificar atraso (webhook)
-        if: failure() && secrets.BACKUP_ALERTA_WEBHOOK_URL != ''
+        if: failure() && secrets.BACKUP_ALERTA_WEBHOOK_URL
         env:
           WEBHOOK_URL: ${{ secrets.BACKUP_ALERTA_WEBHOOK_URL }}
         run: |
