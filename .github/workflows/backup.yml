@@ -58,6 +58,21 @@ jobs:
           ping -c 1 db.ejxfwwrlaoelikzmrits.supabase.co || true
           echo "IPv6 configurado com sucesso"
 
+      - name: Forçar resolução IPv4 via /etc/hosts
+        run: |
+          echo "Resolvendo hostname para IPv4..."
+          IPV4=$(dig +short A db.ejxfwwrlaoelikzmrits.supabase.co | grep -v '\.$' | head -n1)
+          if [ -z "$IPV4" ]; then
+            echo "ERRO: Não conseguiu resolver IPv4"
+            exit 1
+          fi
+          echo "IPv4 resolvido: $IPV4"
+          echo "$IPV4 db.ejxfwwrlaoelikzmrits.supabase.co" | sudo tee -a /etc/hosts
+          echo "Verificando /etc/hosts:"
+          grep supabase /etc/hosts
+          echo "Testando conexão:"
+          ping -c 1 db.ejxfwwrlaoelikzmrits.supabase.co
+
       - name: Verificar variáveis obrigatórias
         run: |
           echo "Verificando secrets..."
