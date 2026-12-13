@@ -61,17 +61,47 @@ jobs:
       - name: Forçar resolução IPv4 via /etc/hosts
         run: |
           echo "Resolvendo hostname para IPv4..."
-          IPV4=$(dig +short A db.ejxfwwrlaoelikzmrits.supabase.co | grep -v '\.$' | head -n1)
+          
+          # Método 1: dig
+          echo "Tentando com dig..."
+          IPV4=$(dig +short A db.ejxfwwrlaoelikzmrits.supabase.co 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -n1)
+          
           if [ -z "$IPV4" ]; then
-            echo "ERRO: Não conseguiu resolver IPv4"
+            echo "dig falhou. Tentando com host..."
+            # Método 2: host
+            IPV4=$(host -t A db.ejxfwwrlaoelikzmrits.supabase.co 2>/dev/null | grep "has address" | head -n1 | awk '{print $4}')
+          fi
+          
+          if [ -z "$IPV4" ]; then
+            echo "host falhou. Tentando com nslookup..."
+            # Método 3: nslookup
+            IPV4=$(nslookup db.ejxfwwrlaoelikzmrits.supabase.co 2>/dev/null | grep -A1 "Name:" | tail -n1 | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | head -n1)
+          fi
+          
+          if [ -z "$IPV4" ]; then
+            echo "nslookup falhou. Tentando com getent..."
+            # Método 4: getent (força IPv4 via ahostsv4)
+            IPV4=$(getent ahostsv4 db.ejxfwwrlaoelikzmrits.supabase.co 2>/dev/null | head -n1 | awk '{print $1}')
+          fi
+          
+          if [ -z "$IPV4" ]; then
+            echo "ERRO: Nenhum método conseguiu resolver IPv4"
+            echo "Tentando mostrar informações de debug:"
+            echo "--- dig output ---"
+            dig db.ejxfwwrlaoelikzmrits.supabase.co || true
+            echo "--- host output ---"
+            host db.ejxfwwrlaoelikzmrits.supabase.co || true
+            echo "--- getent output ---"
+            getent ahosts db.ejxfwwrlaoelikzmrits.supabase.co || true
             exit 1
           fi
+          
           echo "IPv4 resolvido: $IPV4"
           echo "$IPV4 db.ejxfwwrlaoelikzmrits.supabase.co" | sudo tee -a /etc/hosts
-          echo "Verificando /etc/hosts:"
+          echo "Entrada adicionada ao /etc/hosts:"
           grep supabase /etc/hosts
-          echo "Testando conexão:"
-          ping -c 1 db.ejxfwwrlaoelikzmrits.supabase.co
+          echo "Testando resolução:"
+          getent hosts db.ejxfwwrlaoelikzmrits.supabase.co
 
       - name: Verificar variáveis obrigatórias
         run: |
