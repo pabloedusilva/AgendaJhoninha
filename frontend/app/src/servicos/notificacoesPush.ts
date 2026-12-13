@@ -83,7 +83,7 @@ async function inscricaoAtual(): Promise<PushSubscription | null> {
 }
 
 // Cache simples para evitar requisições duplicadas
-let cacheEstado: { estado: EstadoPush; timestamp: number; telefone?: string } | null = null
+let cacheEstado: { estado: EstadoPush; timestamp: number; telefone?: string | null } | null = null
 const CACHE_DURACAO_MS = 5000 // 5 segundos de cache
 
 // Controle de requisições em andamento (deduplicate)
