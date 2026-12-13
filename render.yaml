@@ -34,6 +34,15 @@ services:
         value: '5'
       - key: DATABASE_TIMEOUT_MS
         value: '10000'
+      # Notificações push (Web Push/VAPID): gere com
+      # `npx web-push generate-vapid-keys` e preencha no painel.
+      # A chave privada é segredo e nunca vai para o Git.
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
+        sync: false # ex.: mailto:contato@seudominio.com.br
 
   # --- App público do cliente ---
   - type: web

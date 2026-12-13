@@ -229,3 +229,48 @@ export async function cancelarAgendamento(id: string, telefone: string): Promise
     invalidarCache('disponibilidade:')
   }
 }
+
+// --- Notificações push --------------------------------------------------
+
+export interface InscricaoPush {
+  endpoint: string
+  keys: { p256dh: string; auth: string }
+}
+
+/** Chave pública VAPID do servidor (null se o push não estiver configurado). */
+export function buscarChavePublicaPush(): Promise<{
+  configurado: boolean
+  chavePublica: string | null
+}> {
+  return requisitar('/api/publico/notificacoes-push/chave-publica')
+}
+
+export function registrarInscricaoPush(
+  telefone: string,
+  inscricao: InscricaoPush,
+): Promise<{ inscrito: boolean; configurado: boolean }> {
+  return requisitar('/api/publico/notificacoes-push/inscricoes', {
+    method: 'POST',
+    body: JSON.stringify({ telefone, inscricao }),
+  })
+}
+
+export function consultarInscricaoPush(
+  telefone: string,
+  endpoint: string,
+): Promise<{ inscrito: boolean; configurado: boolean }> {
+  return requisitar('/api/publico/notificacoes-push/inscricoes/status', {
+    method: 'POST',
+    body: JSON.stringify({ telefone, endpoint }),
+  })
+}
+
+export function removerInscricaoPush(
+  telefone: string,
+  endpoint: string,
+): Promise<{ removida: boolean }> {
+  return requisitar('/api/publico/notificacoes-push/inscricoes', {
+    method: 'DELETE',
+    body: JSON.stringify({ telefone, endpoint }),
+  })
+}

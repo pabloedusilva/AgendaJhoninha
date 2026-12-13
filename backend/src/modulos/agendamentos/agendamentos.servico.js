@@ -11,6 +11,10 @@ import { dataLocalDe, horaLocalDe, localParaUtc } from '../../utilitarios/datas.
 import { conflito, naoEncontrado, requisicaoInvalida } from '../../utilitarios/erros.js'
 import { buscarBarbeiroEServicoAtivos, validarIntervaloAgendavel } from '../disponibilidade/disponibilidade.servico.js'
 import { invalidarCacheDisponibilidade } from '../catalogo/catalogo.servico.js'
+import {
+  notificarEventoAgendamento,
+  vincularInscricoesAoCliente,
+} from '../notificacoes-push/notificacoes-push.servico.js'
 
 const ANTECEDENCIA_MINIMA_MINUTOS = 30
 const ANTECEDENCIA_MAXIMA_DIAS = 60
@@ -47,7 +51,7 @@ const SELECAO_AGENDAMENTO = `
     JOIN servicos s ON s.id = a.servico_id
     JOIN clientes c ON c.id = a.cliente_id`
 
-export async function criarAgendamento({ barbeiroId, servicoId, data, hora, clienteNome, clienteTelefone, observacoes }) {
+export async function criarAgendamento({ barbeiroId, servicoId, data, hora, clienteNome, clienteTelefone, observacoes }, { origem = 'cliente' } = {}) {
   // Validações de data antes de qualquer consulta: requisição
   // inválida não gasta conexão do pool.
   const inicioPretendido = localParaUtc(data, hora)
@@ -60,7 +64,7 @@ export async function criarAgendamento({ barbeiroId, servicoId, data, hora, clie
   }
   const { servico } = await buscarBarbeiroEServicoAtivos(barbeiroId, servicoId)
 
-  return comTransacao(async (cliente) => {
+  const agendamento = await comTransacao(async (cliente) => {
     const validacao = await validarIntervaloAgendavel(cliente, {
       barbeiroId,
       data,
@@ -102,6 +106,12 @@ export async function criarAgendamento({ barbeiroId, servicoId, data, hora, clie
     invalidarCacheDisponibilidade()
     return agendamento
   })
+
+  // Push fora da transação e sem bloquear a resposta: confirmação
+  // para o cliente e aviso de novo agendamento para o barbeiro.
+  vincularInscricoesAoCliente(clienteTelefone).catch(() => {})
+  notificarEventoAgendamento('agendamento_criado', agendamento, { origem })
+  return agendamento
 }
 
 export async function listarAgendamentosDoCliente(telefone) {
@@ -127,6 +137,7 @@ export async function cancelarAgendamentoDoCliente(id, telefone) {
   if (new Date(agendamento.inicio).getTime() <= Date.now()) {
     throw conflito('Este horário já passou e não pode ser cancelado.')
   }
+<<<<<<< HEAD
   const resultado = await comTransacao(async (cliente) => {
     const { rows: atualizados } = await cliente.query(
       `UPDATE agendamentos SET status = 'cancelado', atualizado_em = now()
@@ -144,6 +155,23 @@ export async function cancelarAgendamentoDoCliente(id, telefone) {
   })
   invalidarCacheDisponibilidade()
   return resultado
+=======
+  const { rows: atualizados } = await consultar(
+    `UPDATE agendamentos SET status = 'cancelado', atualizado_em = now()
+      WHERE id = $1 AND status = 'confirmado' RETURNING id`,
+    [id],
+  )
+  if (atualizados.length === 0) throw conflito('Este agendamento já foi alterado. Atualize a página.')
+  await consultar(
+    `INSERT INTO notificacoes (tipo, titulo, mensagem, agendamento_id)
+     VALUES ('cancelamento', 'Agendamento cancelado', $1, $2)`,
+    [`${agendamento.cliente_nome} cancelou ${agendamento.servico_nome}.`, id],
+  )
+  const { rows: completos } = await consultar(`${SELECAO_AGENDAMENTO} WHERE a.id = $1`, [id])
+  const cancelado = formatarAgendamento(completos[0])
+  notificarEventoAgendamento('agendamento_cancelado_pelo_cliente', cancelado)
+  return cancelado
+>>>>>>> feat/notificacoes-push
 }
 
 // ---------------------------------------------------------------------
@@ -202,6 +230,21 @@ export async function alterarStatusAgendamento(id, novoStatus) {
     if (!existente.rows[0]) throw naoEncontrado('Agendamento')
     throw conflito(`Não é possível mudar um agendamento ${existente.rows[0].status} para ${novoStatus}.`)
   }
+<<<<<<< HEAD
   invalidarCacheDisponibilidade()
   return buscarAgendamentoAdmin(id)
+=======
+  const atualizado = await buscarAgendamentoAdmin(id)
+  // Avisos ao cliente conforme a ação do barbeiro. Concluir o
+  // atendimento não gera push (cliente presente, sem ruído).
+  const eventoPorStatus = {
+    cancelado: 'agendamento_cancelado_pela_barbearia',
+    faltou: 'cliente_faltou',
+    confirmado: 'agendamento_reativado',
+  }
+  if (eventoPorStatus[novoStatus]) {
+    notificarEventoAgendamento(eventoPorStatus[novoStatus], atualizado)
+  }
+  return atualizado
+>>>>>>> feat/notificacoes-push
 }

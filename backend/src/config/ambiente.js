@@ -33,6 +33,36 @@ const esquemaAmbiente = z.object({
         .filter(Boolean),
     ),
   FUSO_HORARIO: z.string().default('America/Sao_Paulo'),
+  // Notificações push (Web Push/VAPID). Opcionais: sem as três, a API
+  // sobe normalmente e apenas não envia push. A chave privada é segredo
+  // do servidor e nunca é exposta ao navegador; só a pública é.
+  VAPID_PUBLIC_KEY: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{80,120}$/, 'VAPID_PUBLIC_KEY inválida (base64url)')
+    .optional(),
+  VAPID_PRIVATE_KEY: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{40,60}$/, 'VAPID_PRIVATE_KEY inválida (base64url)')
+    .optional(),
+  VAPID_SUBJECT: z
+    .string()
+    .refine(
+      (valor) => valor.startsWith('mailto:') || valor.startsWith('https://'),
+      'VAPID_SUBJECT deve começar com mailto: ou https://',
+    )
+    .optional(),
+}).superRefine((dados, contexto) => {
+  const informadas = [dados.VAPID_PUBLIC_KEY, dados.VAPID_PRIVATE_KEY, dados.VAPID_SUBJECT].filter(
+    Boolean,
+  ).length
+  if (informadas > 0 && informadas < 3) {
+    contexto.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['VAPID_PUBLIC_KEY'],
+      message:
+        'Configure VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY e VAPID_SUBJECT juntas, ou nenhuma delas.',
+    })
+  }
 })
 
 const resultado = esquemaAmbiente.safeParse(process.env)
