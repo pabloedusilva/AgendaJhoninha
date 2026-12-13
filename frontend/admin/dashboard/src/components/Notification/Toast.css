@@ -1,9 +1,9 @@
 /* Toast Container - posicionamento fixo */
 .toast-container {
-  position: fixed;
-  top: 0;
-  right: 0;
-  z-index: 9999999;
+  position: fixed !important;
+  top: 0 !important;
+  right: 0 !important;
+  z-index: 2147483647 !important; /* Mesmo z-index máximo dos modais */
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
@@ -37,6 +37,7 @@
   animation: toast-slide-in 0.35s cubic-bezier(0.21, 1.02, 0.73, 1) forwards;
   transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
   position: relative;
+  z-index: 1; /* Z-index relativo ao container */
 }
 
 .toast:hover {

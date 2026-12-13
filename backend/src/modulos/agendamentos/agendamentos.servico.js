@@ -114,10 +114,34 @@ export async function criarAgendamento({ barbeiroId, servicoId, data, hora, clie
   return agendamento
 }
 
+/**
+ * Lista os agendamentos do cliente ordenados por proximidade:
+ * 1. Próximos agendamentos (futuros) ordenados do mais próximo ao mais distante
+ * 2. Agendamentos passados ordenados do mais recente ao mais antigo
+ * 
+ * Isso garante que o cliente veja primeiro o que está por vir.
+ * Usa duas CTEs para separar futuros e passados, resolvendo o problema de tipos.
+ */
 export async function listarAgendamentosDoCliente(telefone) {
+  const agora = new Date().toISOString()
   const { rows } = await consultar(
-    `${SELECAO_AGENDAMENTO} WHERE c.telefone = $1 ORDER BY a.inicio DESC LIMIT 100`,
-    [telefone],
+    `WITH futuros AS (
+       ${SELECAO_AGENDAMENTO} 
+       WHERE c.telefone = $1 AND a.inicio >= $2::timestamptz
+       ORDER BY a.inicio ASC
+       LIMIT 100
+     ),
+     passados AS (
+       ${SELECAO_AGENDAMENTO} 
+       WHERE c.telefone = $1 AND a.inicio < $2::timestamptz
+       ORDER BY a.inicio DESC
+       LIMIT 100
+     )
+     SELECT * FROM futuros
+     UNION ALL
+     SELECT * FROM passados
+     LIMIT 100`,
+    [telefone, agora],
   )
   return rows.map(formatarAgendamento)
 }
@@ -137,25 +161,7 @@ export async function cancelarAgendamentoDoCliente(id, telefone) {
   if (new Date(agendamento.inicio).getTime() <= Date.now()) {
     throw conflito('Este horário já passou e não pode ser cancelado.')
   }
-<<<<<<< HEAD
-  const resultado = await comTransacao(async (cliente) => {
-    const { rows: atualizados } = await cliente.query(
-      `UPDATE agendamentos SET status = 'cancelado', atualizado_em = now()
-        WHERE id = $1 AND status = 'confirmado' RETURNING id`,
-      [id],
-    )
-    if (atualizados.length === 0) throw conflito('Este agendamento já foi alterado. Atualize a página.')
-    await cliente.query(
-      `INSERT INTO notificacoes (tipo, titulo, mensagem, agendamento_id)
-       VALUES ('cancelamento', 'Agendamento cancelado', $1, $2)`,
-      [`${agendamento.cliente_nome} cancelou ${agendamento.servico_nome}.`, id],
-    )
-    const { rows: completos } = await cliente.query(`${SELECAO_AGENDAMENTO} WHERE a.id = $1`, [id])
-    return formatarAgendamento(completos[0])
-  })
-  invalidarCacheDisponibilidade()
-  return resultado
-=======
+  
   const { rows: atualizados } = await consultar(
     `UPDATE agendamentos SET status = 'cancelado', atualizado_em = now()
       WHERE id = $1 AND status = 'confirmado' RETURNING id`,
@@ -169,9 +175,9 @@ export async function cancelarAgendamentoDoCliente(id, telefone) {
   )
   const { rows: completos } = await consultar(`${SELECAO_AGENDAMENTO} WHERE a.id = $1`, [id])
   const cancelado = formatarAgendamento(completos[0])
+  invalidarCacheDisponibilidade()
   notificarEventoAgendamento('agendamento_cancelado_pelo_cliente', cancelado)
   return cancelado
->>>>>>> feat/notificacoes-push
 }
 
 // ---------------------------------------------------------------------
@@ -230,11 +236,10 @@ export async function alterarStatusAgendamento(id, novoStatus) {
     if (!existente.rows[0]) throw naoEncontrado('Agendamento')
     throw conflito(`Não é possível mudar um agendamento ${existente.rows[0].status} para ${novoStatus}.`)
   }
-<<<<<<< HEAD
-  invalidarCacheDisponibilidade()
-  return buscarAgendamentoAdmin(id)
-=======
+  
   const atualizado = await buscarAgendamentoAdmin(id)
+  invalidarCacheDisponibilidade()
+  
   // Avisos ao cliente conforme a ação do barbeiro. Concluir o
   // atendimento não gera push (cliente presente, sem ruído).
   const eventoPorStatus = {
@@ -246,5 +251,4 @@ export async function alterarStatusAgendamento(id, novoStatus) {
     notificarEventoAgendamento(eventoPorStatus[novoStatus], atualizado)
   }
   return atualizado
->>>>>>> feat/notificacoes-push
 }

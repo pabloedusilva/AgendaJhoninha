@@ -99,6 +99,8 @@ export const esquemaPerfil = z.object({
   telefone: z.string().trim().max(30).optional(),
   whatsapp: z.string().trim().max(30).optional(),
   instagram: z.string().trim().max(120).optional(),
+  instagramAtivo: z.boolean().optional(),
+  whatsappAtivo: z.boolean().optional(),
   endereco: z.string().trim().max(250).optional(),
 })
 

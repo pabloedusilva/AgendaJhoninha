@@ -9,7 +9,7 @@
  *
  * No iPhone/iPad, o push web só funciona com o app instalado na tela
  * inicial (iOS 16.4+); fora disso o estado é "nao_suportado" e a tela
- * explica como instalar, sem quebrar nada.
+ * explica como instalar.
  */
 import {
   buscarChavePublicaPush,
@@ -82,21 +82,85 @@ async function inscricaoAtual(): Promise<PushSubscription | null> {
   return registro.pushManager.getSubscription()
 }
 
+// Cache simples para evitar requisições duplicadas
+let cacheEstado: { estado: EstadoPush; timestamp: number; telefone?: string } | null = null
+const CACHE_DURACAO_MS = 5000 // 5 segundos de cache
+
+// Controle de requisições em andamento (deduplicate)
+let requisicaoEmAndamento: Promise<EstadoPush> | null = null
+
 /** Estado atual sem pedir permissão nem alterar nada. */
 export async function estadoPush(telefone?: string | null): Promise<EstadoPush> {
-  if (!pushSuportado()) return 'nao_suportado'
-  if (Notification.permission === 'denied') return 'negado'
-  const inscricao = await inscricaoAtual().catch(() => null)
-  if (!inscricao || Notification.permission !== 'granted') return 'desativado'
-  if (telefone) {
-    const { inscrito, configurado } = await consultarInscricaoPush(
-      telefone,
-      inscricao.endpoint,
-    ).catch(() => ({ inscrito: false, configurado: true }))
-    if (!configurado) return 'nao_configurado'
-    return inscrito ? 'ativado' : 'desativado'
+  // Usa cache se disponível, recente e para o mesmo telefone
+  if (
+    cacheEstado && 
+    Date.now() - cacheEstado.timestamp < CACHE_DURACAO_MS &&
+    cacheEstado.telefone === telefone
+  ) {
+    return cacheEstado.estado
   }
-  return 'ativado'
+  
+  // Se já há uma requisição em andamento, aguarda ela (deduplicate)
+  if (requisicaoEmAndamento) {
+    return requisicaoEmAndamento
+  }
+  
+  // Inicia nova requisição
+  requisicaoEmAndamento = (async () => {
+    try {
+      if (!pushSuportado()) {
+        const estado: EstadoPush = 'nao_suportado'
+        cacheEstado = { estado, timestamp: Date.now(), telefone }
+        return estado
+      }
+      
+      if (Notification.permission === 'denied') {
+        const estado: EstadoPush = 'negado'
+        cacheEstado = { estado, timestamp: Date.now(), telefone }
+        return estado
+      }
+      
+      const inscricao = await inscricaoAtual().catch(() => null)
+      
+      if (!inscricao || Notification.permission !== 'granted') {
+        const estado: EstadoPush = 'desativado'
+        cacheEstado = { estado, timestamp: Date.now(), telefone }
+        return estado
+      }
+      
+      if (telefone) {
+        const { inscrito, configurado } = await consultarInscricaoPush(
+          telefone,
+          inscricao.endpoint,
+        ).catch(() => ({ inscrito: false, configurado: true }))
+        
+        if (!configurado) {
+          const estado: EstadoPush = 'nao_configurado'
+          cacheEstado = { estado, timestamp: Date.now(), telefone }
+          return estado
+        }
+        
+        const estado: EstadoPush = inscrito ? 'ativado' : 'desativado'
+        cacheEstado = { estado, timestamp: Date.now(), telefone }
+        return estado
+      }
+      
+      const estado: EstadoPush = 'ativado'
+      cacheEstado = { estado, timestamp: Date.now(), telefone }
+      return estado
+    } finally {
+      // Limpa a requisição em andamento após completar
+      requisicaoEmAndamento = null
+    }
+  })()
+  
+  return requisicaoEmAndamento
+}
+
+/** Invalida o cache do estado (usar após ativar/desativar) */
+export function invalidarCacheEstado(): void {
+  cacheEstado = null
+  requisicaoEmAndamento = null
 }
 
 /**
@@ -104,6 +168,8 @@ export async function estadoPush(telefone?: string | null): Promise<EstadoPush> 
  * de um toque/clique do usuário (exigência dos navegadores).
  */
 export async function ativarPush(telefone: string): Promise<EstadoPush> {
+  invalidarCacheEstado() // Invalida cache antes de verificar
+  
   if (!pushSuportado()) return 'nao_suportado'
 
   const { configurado, chavePublica } = await buscarChavePublicaPush()
@@ -125,19 +191,26 @@ export async function ativarPush(telefone: string): Promise<EstadoPush> {
   }
   await registrarInscricaoPush(telefone, paraInscricaoApi(inscricao))
   localStorage.setItem(CHAVE_PREFERENCIA, 'enabled')
+  invalidarCacheEstado() // Invalida cache após ativar
   return 'ativado'
 }
 
 /** Desativa neste aparelho e remove a inscrição do backend. */
 export async function desativarPush(telefone: string): Promise<EstadoPush> {
+  invalidarCacheEstado() // Invalida cache antes
   localStorage.setItem(CHAVE_PREFERENCIA, 'disabled')
   const inscricao = await inscricaoAtual().catch(() => null)
   if (inscricao) {
     await removerInscricaoPush(telefone, inscricao.endpoint).catch(() => {})
     await inscricao.unsubscribe().catch(() => false)
   }
+  invalidarCacheEstado() // Invalida cache após
   return pushSuportado() ? 'desativado' : 'nao_suportado'
 }
+
+// Controle de throttling para sincronização
+let ultimaSincronizacao = 0
+const THROTTLE_SINCRONIZACAO_MS = 3000 // Mínimo 3 segundos entre sincronizações
 
 /**
  * Ressincroniza a inscrição existente com o backend (ex.: inscrição
@@ -145,10 +218,19 @@ export async function desativarPush(telefone: string): Promise<EstadoPush> {
  * Só age se a pessoa já ativou antes; nunca pede permissão sozinho.
  */
 export async function sincronizarPush(telefone: string): Promise<void> {
+  // Throttle: não sincroniza se foi feito há menos de 3 segundos
+  const agora = Date.now()
+  if (agora - ultimaSincronizacao < THROTTLE_SINCRONIZACAO_MS) {
+    return // Ignora chamadas muito próximas
+  }
+  
   if (!pushSuportado() || Notification.permission !== 'granted') return
   if (localStorage.getItem(CHAVE_PREFERENCIA) !== 'enabled') return
+  
   const inscricao = await inscricaoAtual().catch(() => null)
   if (!inscricao) return
+  
+  ultimaSincronizacao = agora // Marca o timestamp
   await registrarInscricaoPush(telefone, paraInscricaoApi(inscricao)).catch(() => {})
 }
 

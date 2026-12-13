@@ -3,7 +3,7 @@ import Card from '@components/ui/Card'
 import Button from '@components/ui/Button'
 import { useEffect, useState } from 'react'
 import UserInfoModal from '@components/UserInfoModal'
-import { buscarAgendamentos, buscarLoja, type Loja } from '@/servicos/api'
+import { buscarAgendamentos, buscarLoja, invalidarCacheLoja, type Loja } from '@/servicos/api'
 import { handleImageError } from '../utils/imageHelpers'
 
 const DIAS_DA_SEMANA = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado']
@@ -69,6 +69,7 @@ export default function HomePage() {
   }, [])
 
   // Dados da loja (contatos, aberta/fechada e horários) vindos da API
+  // Recarrega sempre que a página é atualizada ou o usuário retorna à aba
   useEffect(() => {
     let ativo = true
     setErroLoja(null)
@@ -84,8 +85,33 @@ export default function HomePage() {
     }
   }, [tentativaLoja])
 
+  // Atualiza dados quando o usuário retorna à aba (garante dados frescos)
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        invalidarCacheLoja() // Limpa cache
+        setTentativaLoja((t) => t + 1) // Força recarregar
+      }
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    
+    // Polling suave: atualiza a cada 10s quando a aba está ativa
+    const intervalo = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        invalidarCacheLoja()
+        setTentativaLoja((t) => t + 1)
+      }
+    }, 10_000) // 10 segundos
+    
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+      clearInterval(intervalo)
+    }
+  }, [])
+
   const open = loja?.abertaAgora ?? false
-  const whatsappDigitos = (loja?.whatsapp || loja?.telefone || '').replace(/\D/g, '')
+  // Apenas mostra WhatsApp se o backend retornar valor (controlado por whatsappAtivo)
+  const whatsappDigitos = (loja?.whatsapp || '').replace(/\D/g, '')
   const greetingName = clientName ? clientName.split(' ')[0] : 'Visitante'
   const now = new Date()
   const todayFormatted = now.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })

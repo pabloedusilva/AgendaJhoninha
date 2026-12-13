@@ -14,6 +14,7 @@ import {
   desativarPush,
   ehIOS,
   estadoPush,
+  invalidarCacheEstado,
   pushSuportado,
   sincronizarPush,
   type EstadoPush,
@@ -36,17 +37,29 @@ export function useNotificationPermission(telefone?: string | null) {
   useEffect(() => {
     if (!telefone) return
     let ativo = true
-    sincronizarPush(telefone)
-      .then(() => estadoPush(telefone))
-      .then((novoEstado) => {
+    let timeoutId: NodeJS.Timeout
+    
+    // Debounce para evitar múltiplas chamadas simultâneas
+    const verificarEstado = async () => {
+      try {
+        await sincronizarPush(telefone)
+        const novoEstado = await estadoPush(telefone)
         if (ativo) setEstado(novoEstado)
-      })
-      .catch(() => {})
+      } catch (error) {
+        // Silenciosamente falha, o estado permanece no valor atual
+      }
+    }
+    
+    // Aguarda 1 segundo antes de verificar (debounce maior)
+    timeoutId = setTimeout(verificarEstado, 1000)
+    
     const parar = aoMudarInscricaoPush(() => {
       sincronizarPush(telefone).then(atualizarEstado).catch(() => {})
     })
+    
     return () => {
       ativo = false
+      clearTimeout(timeoutId)
       parar()
     }
   }, [telefone, atualizarEstado])
@@ -60,6 +73,7 @@ export function useNotificationPermission(telefone?: string | null) {
   const requestPermission = useCallback(async () => {
     if (!telefone) return false
     setProcessando(true)
+    invalidarCacheEstado() // Limpa cache antes
     try {
       const novoEstado = await ativarPush(telefone)
       setEstado(novoEstado)
@@ -75,6 +89,7 @@ export function useNotificationPermission(telefone?: string | null) {
   const desativar = useCallback(async () => {
     if (!telefone) return
     setProcessando(true)
+    invalidarCacheEstado() // Limpa cache antes
     try {
       setEstado(await desativarPush(telefone))
     } finally {

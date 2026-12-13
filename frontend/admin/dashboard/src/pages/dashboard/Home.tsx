@@ -136,85 +136,75 @@ export default function DashboardHome() {
           {/* Subtle glow effect */}
           <div className="absolute inset-0 bg-gradient-to-br from-gold/10 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500"></div>
           
-          <div className="flex items-center justify-between relative z-10">
-            <div className="flex-1">
-              <p className="text-gold text-sm mb-1 font-bold">
-                Hoje
-              </p>
-              <p className="text-3xl font-bold text-gold drop-shadow-[0_0_8px_rgba(212,175,55,0.3)]">{estatisticas?.hojeConfirmados ?? 0}</p>
+          <div className="relative z-10">
+            <div className="flex items-start justify-between min-h-[2.5rem]">
+              <p className="text-gold text-sm font-bold leading-tight">Hoje</p>
+              <div className="text-gold group-hover:scale-110 transition-transform flex-shrink-0">
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+              </div>
             </div>
-            <div className="w-12 h-12 rounded-xl bg-gold/15 border border-gold/30 flex items-center justify-center text-gold group-hover:scale-110 transition-transform shadow-lg shadow-gold/20">
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
-            </div>
+            <p className="text-3xl font-bold text-gold drop-shadow-[0_0_8px_rgba(212,175,55,0.3)] whitespace-nowrap">{estatisticas?.hojeConfirmados ?? 0}</p>
           </div>
         </div>
 
         {/* Total Barbeiros */}
         <div className="stat-card card-hover group">
-          <div className="flex items-center justify-between">
-            <div className="flex-1">
-              <p className="text-text-dim text-sm mb-1">Barbeiros</p>
-              <p className="text-3xl font-bold text-text">{totalBarbeiros}</p>
-            </div>
-            <div className="w-12 h-12 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400 group-hover:scale-110 transition-transform">
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <div className="flex items-start justify-between min-h-[2.5rem]">
+            <p className="text-text-dim text-sm leading-tight">Barbeiros</p>
+            <div className="text-blue-400 group-hover:scale-110 transition-transform flex-shrink-0">
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
               </svg>
             </div>
           </div>
+          <p className="text-3xl font-bold text-text whitespace-nowrap">{totalBarbeiros}</p>
         </div>
 
         {/* Concluídos hoje */}
         <div className="stat-card card-hover group">
-          <div className="flex items-center justify-between">
-            <div className="flex-1">
-              <p className="text-text-dim text-sm mb-1">Concluídos hoje</p>
-              <p className="text-3xl font-bold text-text">{estatisticas?.hojeConcluidos ?? 0}</p>
-            </div>
-            <div className="w-12 h-12 rounded-xl bg-green-500/10 border border-green-500/20 flex items-center justify-center text-green-400 group-hover:scale-110 transition-transform">
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <div className="flex items-start justify-between min-h-[2.5rem]">
+            <p className="text-text-dim text-sm leading-tight">Concluídos hoje</p>
+            <div className="text-green-400 group-hover:scale-110 transition-transform flex-shrink-0">
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" />
               </svg>
             </div>
           </div>
+          <p className="text-3xl font-bold text-text whitespace-nowrap">{estatisticas?.hojeConcluidos ?? 0}</p>
         </div>
 
         {/* Próximos agendamentos */}
         <div className="stat-card card-hover group">
-          <div className="flex items-center justify-between">
-            <div className="flex-1">
-              <p className="text-text-dim text-sm mb-1">Próximos</p>
-              <p className="text-3xl font-bold text-text">{estatisticas?.proximos ?? 0}</p>
-            </div>
-            <div className="w-12 h-12 rounded-xl bg-yellow-500/10 border border-yellow-500/20 flex items-center justify-center text-yellow-400 group-hover:scale-110 transition-transform">
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <div className="flex items-start justify-between min-h-[2.5rem]">
+            <p className="text-text-dim text-sm leading-tight">Próximos</p>
+            <div className="text-yellow-400 group-hover:scale-110 transition-transform flex-shrink-0">
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
               </svg>
             </div>
           </div>
+          <p className="text-3xl font-bold text-text whitespace-nowrap">{estatisticas?.proximos ?? 0}</p>
         </div>
 
         {/* Agendamentos do Mês */}
         <div className="stat-card card-hover group">
-          <div className="flex items-center justify-between">
-            <div className="flex-1">
-              <p className="text-text-dim text-sm mb-1">Concluídos no mês</p>
-              <p className="text-3xl font-bold text-text">{estatisticas?.mesConcluidos ?? 0}</p>
-              <p className="text-xs text-gold mt-1">
-                {((estatisticas?.mesReceitaCentavos ?? 0) / 100).toLocaleString('pt-BR', {
-                  style: 'currency',
-                  currency: 'BRL',
-                })}
-              </p>
-            </div>
-            <div className="w-12 h-12 rounded-xl bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-400 group-hover:scale-110 transition-transform">
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <div className="flex items-start justify-between min-h-[2.5rem]">
+            <p className="text-text-dim text-sm leading-tight">Concluídos no mês</p>
+            <div className="text-purple-400 group-hover:scale-110 transition-transform flex-shrink-0">
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
               </svg>
             </div>
           </div>
+          <p className="text-3xl font-bold text-text whitespace-nowrap">{estatisticas?.mesConcluidos ?? 0}</p>
+          <p className="text-xs text-gold mt-1 whitespace-nowrap">
+            {((estatisticas?.mesReceitaCentavos ?? 0) / 100).toLocaleString('pt-BR', {
+              style: 'currency',
+              currency: 'BRL',
+            })}
+          </p>
         </div>
       </div>
 
