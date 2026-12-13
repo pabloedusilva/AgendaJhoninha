@@ -7,11 +7,14 @@ import { dataLocalDe, diaDaSemanaLocal, horaLocalDe, localParaUtc } from '../../
 import { naoEncontrado } from '../../utilitarios/erros.js'
 import { cacheAplicacao } from '../../utilitarios/cache.js'
 
-// Leituras quentes e quase estáticas ficam em cache por 1 minuto, com
-// coalescência de chamadas simultâneas: uma enxurrada de visitantes
-// vira uma única consulta ao banco. Toda escrita abaixo invalida as
-// chaves afetadas na hora, então o painel nunca vê dado velho do que
-// ele mesmo alterou.
+// Leituras quentes e quase estáticas ficam em cache com tempos otimizados:
+// - Perfil/Loja: 5s (muda raramente mas precisa ser responsivo para toggles)
+// - Catálogo: 60s (barbeiros/serviços mudam menos frequentemente)
+// - Estatísticas: 30s
+// Coalescência de chamadas simultâneas: uma enxurrada de visitantes
+// vira uma única consulta ao banco. Toda escrita invalida as chaves
+// afetadas na hora, então o painel nunca vê dado velho.
+const CACHE_PERFIL_MS = 5_000
 const CACHE_CATALOGO_MS = 60_000
 const CACHE_ESTATISTICAS_MS = 30_000
 
@@ -251,11 +254,13 @@ const PERFIL_PADRAO = {
   telefone: '',
   whatsapp: '',
   instagram: '',
+  instagramAtivo: true,
+  whatsappAtivo: true,
   endereco: '',
 }
 
 export async function obterPerfil() {
-  return cacheAplicacao.obter('catalogo:perfil', CACHE_CATALOGO_MS, async () => {
+  return cacheAplicacao.obter('catalogo:perfil', CACHE_PERFIL_MS, async () => {
     const { rows } = await consultar("SELECT valor FROM configuracoes WHERE chave = 'perfil'")
     return { ...PERFIL_PADRAO, ...(rows[0]?.valor ?? {}) }
   })
@@ -300,7 +305,18 @@ export async function resumoPublico() {
       })
     }
   }
-  return { ...perfil, abertaAgora, horarios }
+  // Retorna Instagram e WhatsApp apenas se estiverem ativos
+  const perfilPublico = {
+    nome: perfil.nome,
+    slogan: perfil.slogan,
+    telefone: perfil.telefone,
+    endereco: perfil.endereco,
+    instagram: perfil.instagramAtivo && perfil.instagram ? perfil.instagram : '',
+    whatsapp: perfil.whatsappAtivo && perfil.whatsapp ? perfil.whatsapp : '',
+    abertaAgora,
+    horarios,
+  }
+  return perfilPublico
 }
 
 export async function listarNotificacoes(limite = 50) {

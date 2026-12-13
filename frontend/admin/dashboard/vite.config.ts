@@ -21,8 +21,9 @@ export default defineConfig({
     },
   },
   server: {
+    host: '0.0.0.0', // Permite acesso de outros dispositivos
     port: 5175,
-    open: true,
+    open: false, // Não abrir automaticamente o navegador
     fs: {
       allow: [
         // Permite servir arquivos da pasta barber
