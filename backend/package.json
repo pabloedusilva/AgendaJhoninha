@@ -17,10 +17,10 @@
   "name": "agenda-jhoninha-backend",
   "private": true,
   "scripts": {
-    "dev": "node --watch src/servidor.js",
-    "migrar": "node scripts/migrar.js",
-    "seed": "node scripts/seed.js",
-    "start": "node src/servidor.js",
+    "dev": "node --env-file=.env --watch src/servidor.js",
+    "migrar": "node --env-file=.env scripts/migrar.js",
+    "seed": "node --env-file=.env scripts/seed.js",
+    "start": "node --env-file=.env src/servidor.js",
     "test": "node --env-file=testes/ambiente-teste.env --test testes/*.test.js"
   },
   "type": "module",
