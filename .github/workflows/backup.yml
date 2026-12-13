@@ -26,6 +26,9 @@ jobs:
     steps:
       - name: Checkout do código
         uses: actions/checkout@v4
+        with:
+          clean: true
+          ref: feature/backup-cloudflare-r2
 
       - name: Configurar Node.js ${{ env.NODE_VERSION }}
         uses: actions/setup-node@v4
@@ -42,6 +45,69 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql-client
+
+      - name: Desabilitar IPv6 completamente
+        run: |
+          echo "Desabilitando IPv6..."
+          sudo sysctl -w net.ipv6.conf.all.disable_ipv6=1
+          sudo sysctl -w net.ipv6.conf.default.disable_ipv6=1
+          sudo sysctl -w net.ipv6.conf.lo.disable_ipv6=1
+          echo "Verificando se IPv6 está desabilitado..."
+          cat /proc/sys/net/ipv6/conf/all/disable_ipv6
+          echo "Testando resolução DNS..."
+          ping -c 1 db.ejxfwwrlaoelikzmrits.supabase.co || true
+          echo "IPv6 configurado com sucesso"
+
+      - name: Forçar resolução IPv4 via /etc/hosts
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          echo "Extraindo hostname do DATABASE_URL..."
+          HOSTNAME=$(echo "$DATABASE_URL" | sed -E 's|postgresql://[^@]+@([^:/]+).*|\1|')
+          echo "Hostname: $HOSTNAME"
+          
+          echo "Resolvendo hostname para IPv4..."
+          
+          # Método 1: dig
+          echo "Tentando com dig..."
+          IPV4=$(dig +short A "$HOSTNAME" 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -n1)
+          
+          if [ -z "$IPV4" ]; then
+            echo "dig falhou. Tentando com host..."
+            # Método 2: host
+            IPV4=$(host -t A "$HOSTNAME" 2>/dev/null | grep "has address" | head -n1 | awk '{print $4}')
+          fi
+          
+          if [ -z "$IPV4" ]; then
+            echo "host falhou. Tentando com nslookup..."
+            # Método 3: nslookup
+            IPV4=$(nslookup "$HOSTNAME" 2>/dev/null | grep -A1 "Name:" | tail -n1 | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | head -n1)
+          fi
+          
+          if [ -z "$IPV4" ]; then
+            echo "nslookup falhou. Tentando com getent..."
+            # Método 4: getent (força IPv4 via ahostsv4)
+            IPV4=$(getent ahostsv4 "$HOSTNAME" 2>/dev/null | head -n1 | awk '{print $1}')
+          fi
+          
+          if [ -z "$IPV4" ]; then
+            echo "ERRO: Nenhum método conseguiu resolver IPv4 para $HOSTNAME"
+            echo "Tentando mostrar informações de debug:"
+            echo "--- dig output ---"
+            dig "$HOSTNAME" || true
+            echo "--- host output ---"
+            host "$HOSTNAME" || true
+            echo "--- getent output ---"
+            getent ahosts "$HOSTNAME" || true
+            exit 1
+          fi
+          
+          echo "IPv4 resolvido: $IPV4"
+          echo "$IPV4 $HOSTNAME" | sudo tee -a /etc/hosts
+          echo "Entrada adicionada ao /etc/hosts:"
+          grep -E "$HOSTNAME|supabase" /etc/hosts
+          echo "Testando resolução:"
+          getent hosts "$HOSTNAME"
 
       - name: Verificar variáveis obrigatórias
         run: |
@@ -86,6 +152,8 @@ jobs:
           BACKUP_RETENTION_MONTHS: ${{ env.BACKUP_RETENTION_MONTHS }}
         run: |
           echo "Iniciando backup..."
+          # Forçar uso apenas de IPv4 no Node.js e pg_dump
+          export NODE_OPTIONS="--dns-result-order=ipv4first"
           npm run criar-backup
           echo "Backup concluído com sucesso"
 
@@ -101,6 +169,40 @@ jobs:
           echo "Verificando integridade do backup..."
           npm run verificar-backup
           echo "Verificação concluída com sucesso"
+
+  sincronizar-neon:
+    name: Sincronizar com Neon Tech
+    runs-on: ubuntu-latest
+    needs: backup
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+      SYNC_MODE: incremental
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: true
+          ref: feature/backup-cloudflare-r2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Instalar dependências
+        run: npm ci --omit=dev
+
+      - name: Sincronizar dados com Neon
+        run: |
+          echo "Iniciando sincronização com Neon Tech..."
+          npm run sincronizar-neon
+          echo "Sincronização concluída"
 
   verificacao-diaria:
     name: Verificação diária de backup atrasado
@@ -134,4 +236,3 @@ jobs:
           echo "Verificando atraso de backup..."
           npm run verificar-backup -- --max-hours 8
           echo "Backup está atualizado"
-
