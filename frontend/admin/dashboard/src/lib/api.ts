@@ -310,9 +310,13 @@ async function requisicaoSemCache<T>(caminho: string, opcoes: OpcoesRequisicao =
   try {
     return await executar<T>(caminho, opcoes)
   } catch (erro) {
+    // 401 de senha atual incorreta NÃO é sessão expirada: não
+    // tenta renovar nem desloga, só mostra o erro aprovado.
     const podeRenovar =
       erro instanceof ErroApi &&
       erro.status === 401 &&
+      erro.codigo !== 'senha_atual_incorreta' &&
+      !caminho.startsWith('/api/admin/autenticacao/') &&
       opcoes.autenticado !== false &&
       opcoes.tentarRenovar !== false
     if (!podeRenovar) throw erro
@@ -332,13 +336,41 @@ async function requisicaoSemCache<T>(caminho: string, opcoes: OpcoesRequisicao =
 // Autenticação
 // ---------------------------------------------------------------------------
 
-export async function entrar(usuario: string, senha: string): Promise<Sessao> {
+// Somente o nome de usuário pode ser lembrado no navegador, para
+// preencher o campo de login. A senha NUNCA é salva em
+// localStorage: quem guarda a autenticação é o cookie httpOnly
+// de refresh, inacessível ao JavaScript.
+const CHAVE_USUARIO_LEMBRADO = 'agenda_admin_usuario_lembrado'
+
+export function obterUsuarioLembrado(): string {
+  try {
+    return localStorage.getItem(CHAVE_USUARIO_LEMBRADO) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+export function lembrarUsuario(usuario: string | null): void {
+  try {
+    if (usuario) localStorage.setItem(CHAVE_USUARIO_LEMBRADO, usuario)
+    else localStorage.removeItem(CHAVE_USUARIO_LEMBRADO)
+  } catch {
+    // Navegador sem armazenamento: apenas não lembra.
+  }
+}
+
+export async function entrar(
+  usuario: string,
+  senha: string,
+  manterConectado = false,
+): Promise<Sessao> {
   const sessao = await executar<Sessao>('/api/admin/autenticacao/login', {
     metodo: 'POST',
-    corpo: { usuario, senha },
+    corpo: { usuario, senha, manterConectado },
     autenticado: false,
   })
   accessToken = sessao.accessToken
+  lembrarUsuario(manterConectado ? sessao.administrador.usuario : null)
   return sessao
 }
 
@@ -378,13 +410,31 @@ export async function obterAdministradorAtual(): Promise<Administrador> {
   return administrador
 }
 
-/** Troca a senha; o backend encerra todas as sessões, então é preciso entrar de novo. */
-export async function trocarSenha(senhaAtual: string, novaSenha: string): Promise<void> {
-  await requisicao<void>('/api/admin/autenticacao/senha', {
+/**
+ * Troca a senha mantendo a sessão atual: o backend revoga as
+ * outras sessões, rotaciona o cookie desta e devolve access
+ * token novo. Senha atual errada só retorna o erro, sem deslogar.
+ */
+export async function trocarSenha(senhaAtual: string, novaSenha: string): Promise<Sessao> {
+  const sessao = await requisicao<Sessao>('/api/admin/autenticacao/senha', {
     metodo: 'PUT',
     corpo: { senhaAtual, novaSenha },
+    tentarRenovar: false,
   })
-  accessToken = null
+  accessToken = sessao.accessToken
+  return sessao
+}
+
+/** Troca o nome de usuário mantendo a sessão atual, como na senha. */
+export async function trocarUsuario(novoUsuario: string, senhaAtual: string): Promise<Sessao> {
+  const sessao = await requisicao<Sessao>('/api/admin/autenticacao/usuario', {
+    metodo: 'PUT',
+    corpo: { novoUsuario, senhaAtual },
+    tentarRenovar: false,
+  })
+  accessToken = sessao.accessToken
+  if (obterUsuarioLembrado()) lembrarUsuario(sessao.administrador.usuario)
+  return sessao
 }
 
 // ---------------------------------------------------------------------------

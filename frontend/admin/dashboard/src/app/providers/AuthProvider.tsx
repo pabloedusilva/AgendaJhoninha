@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react'
 import {
+  ErroApi,
   aoExpirarSessao,
   definirAccessToken,
   entrar,
@@ -21,10 +22,10 @@ interface AuthContextValue {
   administrador: Administrador | null
   /** true enquanto a sessão inicial está sendo restaurada pelo cookie. */
   carregando: boolean
-  entrar: (usuario: string, senha: string) => Promise<void>
+  entrar: (usuario: string, senha: string, manterConectado?: boolean) => Promise<void>
   sair: () => Promise<void>
-  /** Limpa a sessão local (ex.: após trocar a senha, que encerra as sessões). */
-  encerrarSessaoLocal: () => void
+  /** Atualiza os dados do administrador sem encerrar a sessão. */
+  atualizarAdministrador: (administrador: Administrador) => void
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
@@ -32,7 +33,9 @@ const AuthContext = createContext<AuthContextValue | null>(null)
 /**
  * Sessão do painel: o access token fica só em memória (lib/api) e a
  * restauração ao abrir o painel acontece pelo cookie httpOnly de
- * refresh (POST /autenticacao/renovar). Nada é gravado no navegador.
+ * refresh (POST /autenticacao/renovar), então atualizar a página
+ * não desloga. A senha nunca é gravada no navegador; no máximo o
+ * nome de usuário é lembrado para preencher o login.
  */
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [administrador, setAdministrador] = useState<Administrador | null>(null)
@@ -40,17 +43,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let ativo = true
-    renovarSessao()
-      .then((sessao) => {
-        if (ativo) setAdministrador(sessao.administrador)
-      })
-      .catch(() => {
-        // Sem cookie válido: segue deslogado e o guard manda para o login.
-        if (ativo) setAdministrador(null)
-      })
-      .finally(() => {
-        if (ativo) setCarregando(false)
-      })
+    // Restaura a sessão pelo cookie. Falha transitória (API
+    // acordando no Render, rede) NÃO desloga: tenta de novo com
+    // espera crescente. Só 401 definitivo manda para o login.
+    const restaurar = async (tentativa: number): Promise<void> => {
+      try {
+        const sessao = await renovarSessao()
+        if (ativo) {
+          setAdministrador(sessao.administrador)
+          setCarregando(false)
+        }
+      } catch (erro) {
+        const definitivo = erro instanceof ErroApi && erro.status === 401
+        if (!definitivo && tentativa < 4) {
+          await new Promise((resolver) => setTimeout(resolver, 1000 * 2 ** tentativa))
+          if (ativo) return restaurar(tentativa + 1)
+          return
+        }
+        if (ativo) {
+          setAdministrador(null)
+          setCarregando(false)
+        }
+      }
+    }
+    restaurar(0)
     return () => {
       ativo = false
     }
@@ -69,10 +85,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Se uma chamada autenticada não conseguir renovar a sessão, desloga.
   useEffect(() => aoExpirarSessao(() => setAdministrador(null)), [])
 
-  const entrarNaConta = useCallback(async (usuario: string, senha: string) => {
-    const sessao = await entrar(usuario, senha)
-    setAdministrador(sessao.administrador)
-  }, [])
+  const entrarNaConta = useCallback(
+    async (usuario: string, senha: string, manterConectado = false) => {
+      const sessao = await entrar(usuario, senha, manterConectado)
+      setAdministrador(sessao.administrador)
+    },
+    [],
+  )
 
   const sair = useCallback(async () => {
     try {
@@ -84,9 +103,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAdministrador(null)
   }, [])
 
-  const encerrarSessaoLocal = useCallback(() => {
-    definirAccessToken(null)
-    setAdministrador(null)
+  const atualizarAdministrador = useCallback((novo: Administrador) => {
+    setAdministrador(novo)
   }, [])
 
   const valor = useMemo<AuthContextValue>(
@@ -95,9 +113,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       carregando,
       entrar: entrarNaConta,
       sair,
-      encerrarSessaoLocal,
+      atualizarAdministrador,
     }),
-    [administrador, carregando, entrarNaConta, sair, encerrarSessaoLocal],
+    [administrador, carregando, entrarNaConta, sair, atualizarAdministrador],
   )
 
   return <AuthContext.Provider value={valor}>{children}</AuthContext.Provider>

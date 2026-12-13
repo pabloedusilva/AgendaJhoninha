@@ -6,7 +6,13 @@
 import { Router } from 'express'
 import { assincrono } from '../middlewares/erros.js'
 import { exigirAdmin } from '../middlewares/autenticacao.js'
-import { exigirOrigemPermitida, limiteLogin, limiteSessao, limiteInscricaoPush } from '../middlewares/seguranca.js'
+import {
+  exigirOrigemPermitida,
+  limiteContaSensivel,
+  limiteLogin,
+  limiteSessao,
+  limiteInscricaoPush,
+} from '../middlewares/seguranca.js'
 import {
   NOME_COOKIE_REFRESH,
   login,
@@ -14,6 +20,7 @@ import {
   opcoesCookieRefresh,
   renovarSessao,
   trocarSenha,
+  trocarUsuario,
 } from '../modulos/autenticacao/autenticacao.servico.js'
 import {
   atualizarBarbeiro,
@@ -57,6 +64,7 @@ import {
   esquemaServico,
   esquemaStatus,
   esquemaTrocarSenha,
+  esquemaTrocarUsuario,
   uuid,
 } from './validacoes.js'
 import {
@@ -80,7 +88,11 @@ function lerCookie(requisicao, nome) {
 }
 
 function responderSessao(resposta, sessao) {
-  resposta.cookie(NOME_COOKIE_REFRESH, sessao.refreshToken, opcoesCookieRefresh())
+  resposta.cookie(
+    NOME_COOKIE_REFRESH,
+    sessao.refreshToken,
+    opcoesCookieRefresh({ persistente: sessao.persistente, expiraEm: sessao.expiraEm }),
+  )
   resposta.json({ accessToken: sessao.accessToken, administrador: sessao.administrador })
 }
 
@@ -91,8 +103,8 @@ rotasAdmin.post(
   limiteLogin,
   exigirOrigemPermitida,
   assincrono(async (requisicao, resposta) => {
-    const { usuario, senha } = esquemaLogin.parse(requisicao.body)
-    responderSessao(resposta, await login(usuario, senha))
+    const { usuario, senha, manterConectado } = esquemaLogin.parse(requisicao.body)
+    responderSessao(resposta, await login(usuario, senha, { manterConectado }))
   }),
 )
 
@@ -123,12 +135,42 @@ rotasAdmin.get('/autenticacao/eu', (requisicao, resposta) => {
   resposta.json({ administrador: requisicao.administrador })
 })
 
+// Trocar senha/usuário exige a senha atual, revoga as outras
+// sessões e mantém a atual válida (nova sessão na resposta).
+// Senha atual errada retorna erro claro sem encerrar a sessão.
 rotasAdmin.put(
   '/autenticacao/senha',
+  limiteContaSensivel,
+  exigirOrigemPermitida,
   assincrono(async (requisicao, resposta) => {
     const { senhaAtual, novaSenha } = esquemaTrocarSenha.parse(requisicao.body)
-    await trocarSenha(requisicao.administrador.id, senhaAtual, novaSenha)
-    resposta.status(204).end()
+    responderSessao(
+      resposta,
+      await trocarSenha(
+        requisicao.administrador.id,
+        senhaAtual,
+        novaSenha,
+        lerCookie(requisicao, NOME_COOKIE_REFRESH),
+      ),
+    )
+  }),
+)
+
+rotasAdmin.put(
+  '/autenticacao/usuario',
+  limiteContaSensivel,
+  exigirOrigemPermitida,
+  assincrono(async (requisicao, resposta) => {
+    const { novoUsuario, senhaAtual } = esquemaTrocarUsuario.parse(requisicao.body)
+    responderSessao(
+      resposta,
+      await trocarUsuario(
+        requisicao.administrador.id,
+        novoUsuario,
+        senhaAtual,
+        lerCookie(requisicao, NOME_COOKIE_REFRESH),
+      ),
+    )
   }),
 )
 

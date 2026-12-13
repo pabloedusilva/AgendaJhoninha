@@ -22,7 +22,12 @@ const esquemaAmbiente = z.object({
   DATABASE_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(60_000).default(10_000),
   JWT_SECRET: z.string().min(32, 'JWT_SECRET deve ter pelo menos 32 caracteres'),
   JWT_EXPIRA_EM: z.string().default('15m'),
-  REFRESH_TOKEN_DIAS: z.coerce.number().int().min(1).max(30).default(7),
+  // Prazo absoluto da sessão com "manter conectado" (cookie
+  // persistente). A rotação do refresh não estende esse prazo.
+  REFRESH_TOKEN_DIAS: z.coerce.number().int().min(1).max(90).default(30),
+  // Prazo da sessão sem "manter conectado" (cookie de sessão do
+  // navegador; no servidor, expira neste teto de horas).
+  SESSAO_CURTA_HORAS: z.coerce.number().int().min(1).max(24).default(12),
   CORS_ORIGENS: z
     .string()
     .default('http://localhost:5173,http://localhost:5175')

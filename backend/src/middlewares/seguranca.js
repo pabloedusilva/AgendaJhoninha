@@ -77,6 +77,21 @@ export const limiteLeituraPublica = rateLimit({
   message: respostaLimite,
 })
 
+// Alterações sensíveis da conta (trocar senha/usuário): poucas
+// tentativas por janela, contra força bruta da senha atual.
+export const limiteContaSensivel = rateLimit({
+  windowMs: 15 * 60_000,
+  limit: 10,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: {
+    erro: {
+      codigo: 'muitas_tentativas',
+      mensagem: 'Muitas tentativas. Aguarde alguns minutos e tente novamente.',
+    },
+  },
+})
+
 // Renovação/logout de sessão: freio dedicado contra loop de refresh.
 export const limiteSessao = rateLimit({
   windowMs: 15 * 60_000,
