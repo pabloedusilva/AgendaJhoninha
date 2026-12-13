@@ -140,6 +140,8 @@ export interface PerfilApi {
   telefone: string
   whatsapp: string
   instagram: string
+  instagramAtivo?: boolean
+  whatsappAtivo?: boolean
   endereco: string
 }
 
@@ -559,7 +561,7 @@ export async function obterPerfil(): Promise<PerfilApi> {
   return perfil
 }
 
-export async function atualizarPerfil(perfil: PerfilApi): Promise<PerfilApi> {
+export async function atualizarPerfil(perfil: Partial<PerfilApi>): Promise<PerfilApi> {
   const resposta = await requisicao<{ perfil: PerfilApi }>('/api/admin/perfil', {
     metodo: 'PUT',
     corpo: perfil,
