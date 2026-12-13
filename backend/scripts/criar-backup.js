@@ -14,6 +14,7 @@ import { execSync } from 'child_process'
 import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
+import { URL } from 'url'
 import { S3Client, PutObjectCommand, ListObjectsV2Command, DeleteObjectCommand } from '@aws-sdk/client-s3'
 
 // Configuração via variáveis de ambiente
@@ -76,11 +77,29 @@ async function criarBackup() {
     }
     fs.mkdirSync(tempDir, { recursive: true })
     
-    // 2. Executar pg_dump diretamente com a URL
-    // Com IPv6 desabilitado no workflow, a conexão será forçada para IPv4
+    // 2. Parsear DATABASE_URL e usar variáveis de ambiente PG*
+    // Isso evita problemas de IPv6 e caracteres especiais
+    log('Configurando conexão PostgreSQL...')
+    const dbUrl = new URL(config.databaseUrl)
+    const pgEnv = {
+      ...process.env,
+      PGHOST: dbUrl.hostname,
+      PGPORT: dbUrl.port || '5432',
+      PGDATABASE: dbUrl.pathname.substring(1),
+      PGUSER: dbUrl.username,
+      PGPASSWORD: decodeURIComponent(dbUrl.password),
+      PGSSLMODE: 'require',
+      PGCLIENTENCODING: 'UTF8'
+    }
+    
+    log(`Host: ${dbUrl.hostname}`)
+    log(`Database: ${dbUrl.pathname.substring(1)}`)
+    log(`User: ${dbUrl.username}`)
+    
+    // 3. Executar pg_dump sem passar URL na linha de comando
     log('Executando pg_dump...')
-    const pgDumpCmd = `pg_dump "${config.databaseUrl}" --format=custom --no-owner --no-acl --file="${dumpPath}"`
-    execSync(pgDumpCmd, { stdio: 'inherit' })
+    const pgDumpCmd = `pg_dump --format=custom --no-owner --no-acl --file="${dumpPath}"`
+    execSync(pgDumpCmd, { stdio: 'inherit', env: pgEnv })
     
     const dumpSize = fs.statSync(dumpPath).size
     log(`Dump criado: ${(dumpSize / 1024 / 1024).toFixed(2)} MB`)

@@ -26,6 +26,9 @@ jobs:
     steps:
       - name: Checkout do código
         uses: actions/checkout@v4
+        with:
+          clean: true
+          ref: feature/backup-cloudflare-r2
 
       - name: Configurar Node.js ${{ env.NODE_VERSION }}
         uses: actions/setup-node@v4
@@ -98,6 +101,8 @@ jobs:
           BACKUP_RETENTION_MONTHS: ${{ env.BACKUP_RETENTION_MONTHS }}
         run: |
           echo "Iniciando backup..."
+          # Forçar uso apenas de IPv4 no Node.js e pg_dump
+          export NODE_OPTIONS="--dns-result-order=ipv4first"
           npm run criar-backup
           echo "Backup concluído com sucesso"
 
