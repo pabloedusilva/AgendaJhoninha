@@ -33,7 +33,7 @@ const config = {
 const obrigatorias = ['databaseUrl', 'r2Endpoint', 'r2AccessKeyId', 'r2SecretAccessKey', 'r2Bucket', 'chaveEncriptacao']
 const faltando = obrigatorias.filter(k => !config[k])
 if (faltando.length > 0) {
-  console.error('❌ Variáveis obrigatórias faltando:', faltando.join(', '))
+  console.error('ERRO: Variáveis obrigatórias faltando:', faltando.join(', '))
   process.exit(1)
 }
 
@@ -52,7 +52,7 @@ function log(msg) {
 }
 
 function erro(msg, error) {
-  console.error(`[${new Date().toISOString()}] ❌ ${msg}`)
+  console.error(`[${new Date().toISOString()}] ERRO: ${msg}`)
   if (error) console.error(error)
   process.exit(1)
 }
@@ -70,27 +70,27 @@ async function criarBackup() {
   
   try {
     // 1. Preparar diretório temporário
-    log('📁 Preparando diretório temporário...')
+    log('Preparando diretório temporário...')
     if (fs.existsSync(tempDir)) {
       fs.rmSync(tempDir, { recursive: true, force: true })
     }
     fs.mkdirSync(tempDir, { recursive: true })
     
     // 2. Executar pg_dump
-    log('📦 Executando pg_dump...')
+    log('Executando pg_dump...')
     const pgDumpCmd = `pg_dump "${config.databaseUrl}" --format=custom --no-owner --no-acl --file="${dumpPath}"`
     execSync(pgDumpCmd, { stdio: 'inherit' })
     
     const dumpSize = fs.statSync(dumpPath).size
-    log(`✅ Dump criado: ${(dumpSize / 1024 / 1024).toFixed(2)} MB`)
+    log(`Dump criado: ${(dumpSize / 1024 / 1024).toFixed(2)} MB`)
     
     // 3. Calcular checksum do dump original
     const dumpBuffer = fs.readFileSync(dumpPath)
     const dumpSha256 = crypto.createHash('sha256').update(dumpBuffer).digest('hex')
-    log(`🔐 SHA-256 do dump: ${dumpSha256.substring(0, 16)}...`)
+    log(`SHA-256 do dump: ${dumpSha256.substring(0, 16)}...`)
     
     // 4. Criptografar (AES-256-GCM)
-    log('🔒 Criptografando...')
+    log('Criptografando...')
     const chave = Buffer.from(config.chaveEncriptacao, 'base64')
     const iv = crypto.randomBytes(16)
     const cipher = crypto.createCipheriv('aes-256-gcm', chave, iv)
@@ -107,11 +107,11 @@ async function criarBackup() {
     
     const encryptedSize = fs.statSync(encryptedPath).size
     const encryptedSha256 = crypto.createHash('sha256').update(finalBuffer).digest('hex')
-    log(`✅ Arquivo criptografado: ${(encryptedSize / 1024 / 1024).toFixed(2)} MB`)
+    log(`Arquivo criptografado: ${(encryptedSize / 1024 / 1024).toFixed(2)} MB`)
     
     // 5. Upload para R2
     const r2Key = `database/full/${ano}/${mes}/${dia}/${timestamp}.dump.enc`
-    log(`☁️  Enviando para R2: ${r2Key}`)
+    log(`Enviando para R2: ${r2Key}`)
     
     await s3.send(new PutObjectCommand({
       Bucket: config.r2Bucket,
@@ -127,7 +127,7 @@ async function criarBackup() {
       },
     }))
     
-    log('✅ Upload concluído')
+    log('Upload concluído')
     
     // 6. Criar manifesto
     const manifestoKey = `manifests/${ano}/${mes}/${dia}/manifesto_${timestamp}.json`
@@ -152,7 +152,7 @@ async function criarBackup() {
       duracao: Date.now() - inicio,
     }
     
-    log('📝 Criando manifesto...')
+    log('Criando manifesto...')
     await s3.send(new PutObjectCommand({
       Bucket: config.r2Bucket,
       Key: manifestoKey,
@@ -160,19 +160,19 @@ async function criarBackup() {
       ContentType: 'application/json',
     }))
     
-    log('✅ Manifesto criado')
+    log('Manifesto criado')
     
     // 7. Limpar temporários
-    log('🧹 Limpando arquivos temporários...')
+    log('Limpando arquivos temporários...')
     fs.rmSync(tempDir, { recursive: true, force: true })
     
     // 8. Aplicar retenção
-    log('♻️  Aplicando política de retenção...')
+    log('Aplicando política de retenção...')
     await aplicarRetencao()
     
     const duracaoTotal = ((Date.now() - inicio) / 1000).toFixed(1)
-    log(`✅ Backup completo em ${duracaoTotal}s`)
-    log(`📍 Localização: ${r2Key}`)
+    log(`Backup completo em ${duracaoTotal}s`)
+    log(`Localização: ${r2Key}`)
     
   } catch (error) {
     erro('Falha no backup', error)
@@ -191,7 +191,7 @@ async function aplicarRetencao() {
     }))
     
     if (!response.Contents || response.Contents.length === 0) {
-      log('ℹ️  Nenhum backup para aplicar retenção')
+      log('INFO: Nenhum backup para aplicar retenção')
       return
     }
     
@@ -232,7 +232,7 @@ async function aplicarRetencao() {
     }
     
     if (paraExcluir.length > 0) {
-      log(`🗑️  Excluindo ${paraExcluir.length} backup(s) antigo(s)...`)
+      log(`Excluindo ${paraExcluir.length} backup(s) antigo(s)...`)
       for (const key of paraExcluir) {
         await s3.send(new DeleteObjectCommand({
           Bucket: config.r2Bucket,
@@ -241,12 +241,12 @@ async function aplicarRetencao() {
         log(`   Excluído: ${key}`)
       }
     } else {
-      log('ℹ️  Nenhum backup para excluir')
+      log('INFO: Nenhum backup para excluir')
     }
     
   } catch (error) {
     // Não falha o backup se a retenção der erro
-    console.warn('⚠️  Aviso: Falha ao aplicar retenção:', error.message)
+    console.warn('AVISO: Falha ao aplicar retenção:', error.message)
   }
 }
 

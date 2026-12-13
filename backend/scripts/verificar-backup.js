@@ -25,7 +25,7 @@ const config = {
 const obrigatorias = ['r2Endpoint', 'r2AccessKeyId', 'r2SecretAccessKey', 'r2Bucket']
 const faltando = obrigatorias.filter(k => !config[k])
 if (faltando.length > 0) {
-  console.error('❌ Variáveis obrigatórias faltando:', faltando.join(', '))
+  console.error('ERRO: Variáveis obrigatórias faltando:', faltando.join(', '))
   process.exit(1)
 }
 
@@ -44,7 +44,7 @@ function log(msg) {
 
 async function verificarBackup() {
   try {
-    log('🔍 Buscando backup mais recente...')
+    log('Buscando backup mais recente...')
     
     // Listar backups
     const response = await s3.send(new ListObjectsV2Command({
@@ -53,7 +53,7 @@ async function verificarBackup() {
     }))
     
     if (!response.Contents || response.Contents.length === 0) {
-      console.error('❌ Nenhum backup encontrado')
+      console.error('ERRO: Nenhum backup encontrado')
       process.exit(1)
     }
     
@@ -65,17 +65,17 @@ async function verificarBackup() {
     const maisRecente = backups[0]
     const idadeHoras = (Date.now() - new Date(maisRecente.LastModified).getTime()) / (1000 * 60 * 60)
     
-    log(`📦 Backup mais recente: ${maisRecente.Key}`)
-    log(`⏰ Idade: ${idadeHoras.toFixed(1)} horas`)
+    log(`Backup mais recente: ${maisRecente.Key}`)
+    log(`Idade: ${idadeHoras.toFixed(1)} horas`)
     
     if (idadeHoras > config.maxHoras) {
-      console.error(`❌ Backup está desatualizado (>${config.maxHoras}h)`)
+      console.error(`ERRO: Backup está desatualizado (>${config.maxHoras}h)`)
       process.exit(1)
     }
     
     // Se tem chave de criptografia, testa descriptografia
     if (config.chaveEncriptacao) {
-      log('🔐 Testando descriptografia...')
+      log('Testando descriptografia...')
       
       const getResponse = await s3.send(new GetObjectCommand({
         Bucket: config.r2Bucket,
@@ -103,7 +103,7 @@ async function verificarBackup() {
         decipher.final(),
       ])
       
-      log(`✅ Descriptografia OK (${(decrypted.length / 1024 / 1024).toFixed(2)} MB)`)
+      log(`Descriptografia OK (${(decrypted.length / 1024 / 1024).toFixed(2)} MB)`)
       
       // Verificar checksum se disponível nos metadados
       if (getResponse.Metadata && getResponse.Metadata['dump-sha256']) {
@@ -111,18 +111,18 @@ async function verificarBackup() {
         const checksumCalculado = crypto.createHash('sha256').update(decrypted).digest('hex')
         
         if (checksumCalculado === checksumEsperado) {
-          log('✅ Checksum válido')
+          log('Checksum válido')
         } else {
-          console.error('❌ Checksum inválido!')
+          console.error('ERRO: Checksum inválido!')
           process.exit(1)
         }
       }
     }
     
-    log('✅ Verificação concluída com sucesso')
+    log('Verificação concluída com sucesso')
     
   } catch (error) {
-    console.error('❌ Erro na verificação:', error.message)
+    console.error('ERRO na verificação:', error.message)
     process.exit(1)
   }
 }

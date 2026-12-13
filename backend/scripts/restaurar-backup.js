@@ -29,7 +29,7 @@ const config = {
 const obrigatorias = ['databaseUrlRestauracao', 'r2Endpoint', 'r2AccessKeyId', 'r2SecretAccessKey', 'r2Bucket', 'chaveEncriptacao']
 const faltando = obrigatorias.filter(k => !config[k])
 if (faltando.length > 0) {
-  console.error('❌ Variáveis obrigatórias faltando:', faltando.join(', '))
+  console.error('ERRO: Variáveis obrigatórias faltando:', faltando.join(', '))
   process.exit(1)
 }
 
@@ -47,7 +47,7 @@ function log(msg) {
 }
 
 function erro(msg, error) {
-  console.error(`[${new Date().toISOString()}] ❌ ${msg}`)
+  console.error(`[${new Date().toISOString()}] ERRO: ${msg}`)
   if (error) console.error(error)
   process.exit(1)
 }
@@ -70,13 +70,13 @@ async function restaurarBackup() {
   try {
     // Verificar se não está tentando restaurar em produção sem confirmação
     if (!confirmarProducao && config.databaseUrlRestauracao.includes('supabase')) {
-      console.error('⛔ ATENÇÃO: Detectado banco de produção (Supabase)')
+      console.error('ATENCAO: Detectado banco de produção (Supabase)')
       console.error('Para restaurar em produção, use --confirmar-producao')
       console.error('Recomendação: use DATABASE_URL_RESTAURACAO para um banco de teste')
       process.exit(1)
     }
     
-    log('🔍 Buscando backups disponíveis...')
+    log('Buscando backups disponíveis...')
     
     const response = await s3.send(new ListObjectsV2Command({
       Bucket: config.r2Bucket,
@@ -102,21 +102,21 @@ async function restaurarBackup() {
       backupSelecionado = backups[0]
     }
     
-    log(`📦 Backup selecionado: ${backupSelecionado.Key}`)
-    log(`⏰ Data: ${new Date(backupSelecionado.LastModified).toLocaleString('pt-BR')}`)
+    log(`Backup selecionado: ${backupSelecionado.Key}`)
+    log(`Data: ${new Date(backupSelecionado.LastModified).toLocaleString('pt-BR')}`)
     
     // Confirmação final
-    console.log('\n⚠️  ATENÇÃO: Esta operação vai SOBRESCREVER o banco de dados!')
+    console.log('\nATENCAO: Esta operação vai SOBRESCREVER o banco de dados!')
     console.log(`   Banco destino: ${config.databaseUrlRestauracao.split('@')[1]?.split('/')[0] || 'oculto'}`)
     const resposta = await perguntar('   Confirma a restauração? (sim/não): ')
     
     if (resposta !== 'sim') {
-      log('❌ Operação cancelada pelo usuário')
+      log('Operação cancelada pelo usuário')
       process.exit(0)
     }
     
     // Baixar backup
-    log('⬇️  Baixando backup do R2...')
+    log('Baixando backup do R2...')
     const getResponse = await s3.send(new GetObjectCommand({
       Bucket: config.r2Bucket,
       Key: backupSelecionado.Key,
@@ -127,10 +127,10 @@ async function restaurarBackup() {
       chunks.push(chunk)
     }
     const encryptedBuffer = Buffer.concat(chunks)
-    log(`✅ Download concluído: ${(encryptedBuffer.length / 1024 / 1024).toFixed(2)} MB`)
+    log(`Download concluído: ${(encryptedBuffer.length / 1024 / 1024).toFixed(2)} MB`)
     
     // Descriptografar
-    log('🔓 Descriptografando...')
+    log('Descriptografando...')
     const iv = encryptedBuffer.subarray(0, 16)
     const authTag = encryptedBuffer.subarray(16, 32)
     const encrypted = encryptedBuffer.subarray(32)
@@ -144,7 +144,7 @@ async function restaurarBackup() {
       decipher.final(),
     ])
     
-    log(`✅ Descriptografado: ${(decrypted.length / 1024 / 1024).toFixed(2)} MB`)
+    log(`Descriptografado: ${(decrypted.length / 1024 / 1024).toFixed(2)} MB`)
     
     // Verificar checksum
     if (getResponse.Metadata && getResponse.Metadata['dump-sha256']) {
@@ -154,7 +154,7 @@ async function restaurarBackup() {
       if (checksumCalculado !== checksumEsperado) {
         erro('Checksum inválido! Backup pode estar corrompido.')
       }
-      log('✅ Checksum verificado')
+      log('Checksum verificado')
     }
     
     // Salvar temporariamente
@@ -168,23 +168,23 @@ async function restaurarBackup() {
     fs.writeFileSync(dumpPath, decrypted)
     
     // Restaurar com pg_restore
-    log('📥 Restaurando banco de dados...')
+    log('Restaurando banco de dados...')
     const pgRestoreCmd = `pg_restore --dbname="${config.databaseUrlRestauracao}" --clean --if-exists --no-owner --no-acl "${dumpPath}"`
     
     try {
       execSync(pgRestoreCmd, { stdio: 'inherit' })
-      log('✅ Restauração concluída com sucesso!')
+      log('Restauração concluída com sucesso!')
     } catch (error) {
       // pg_restore pode retornar exit code != 0 mesmo com sucesso parcial
-      console.warn('⚠️  pg_restore retornou erro (pode ser normal se banco estava vazio)')
+      console.warn('AVISO: pg_restore retornou erro (pode ser normal se banco estava vazio)')
     }
     
     // Limpar
-    log('🧹 Limpando arquivos temporários...')
+    log('Limpando arquivos temporários...')
     fs.rmSync(tempDir, { recursive: true, force: true })
     
-    log('✅ Processo de restauração finalizado')
-    log('ℹ️  Recomendação: Execute as migrations e valide os dados')
+    log('Processo de restauração finalizado')
+    log('INFO: Recomendação: Execute as migrations e valide os dados')
     
   } catch (error) {
     erro('Falha na restauração', error)
