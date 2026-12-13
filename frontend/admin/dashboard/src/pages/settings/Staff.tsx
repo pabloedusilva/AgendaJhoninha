@@ -179,7 +179,12 @@ export default function Staff() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 animate-fade-in-delayed">
           {professionals.map((professional) => (
-            <div key={professional.id} className={`card card-hover text-center ${professional.active ? '' : 'opacity-60 grayscale'}`}>
+            <div key={professional.id} className={`card card-hover text-center relative ${professional.active ? '' : 'opacity-60 grayscale'}`}>
+              {!professional.active && (
+                <span className="absolute top-4 left-4 px-2.5 py-1 rounded-full text-xs font-medium border bg-red-400/15 border-red-400/30 text-red-400">
+                  Inativo
+                </span>
+              )}
               <div className="w-32 h-32 mx-auto mb-4 rounded-full overflow-hidden bg-surface border-4 border-gold/20">
                 <img
                   src={professional.image}
@@ -191,11 +196,6 @@ export default function Staff() {
               <h3 className="text-xl font-semibold text-text mb-1">{professional.name}</h3>
               {professional.specialty && (
                 <p className="text-sm text-text-dim mb-2">{professional.specialty}</p>
-              )}
-              {!professional.active && (
-                <span className="inline-block px-2.5 py-1 rounded-full text-xs font-medium border bg-red-400/15 border-red-400/30 text-red-400 mb-2">
-                  Inativo
-                </span>
               )}
               <div className="flex gap-2 pt-4 border-t border-border">
                 <button

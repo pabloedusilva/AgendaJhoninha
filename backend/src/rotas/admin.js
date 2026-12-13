@@ -6,7 +6,7 @@
 import { Router } from 'express'
 import { assincrono } from '../middlewares/erros.js'
 import { exigirAdmin } from '../middlewares/autenticacao.js'
-import { exigirOrigemPermitida, limiteLogin } from '../middlewares/seguranca.js'
+import { exigirOrigemPermitida, limiteLogin, limiteSessao, limiteInscricaoPush } from '../middlewares/seguranca.js'
 import {
   NOME_COOKIE_REFRESH,
   login,
@@ -32,6 +32,7 @@ import {
   listarNotificacoes,
   listarServicos,
   marcarNotificacaoLida,
+  marcarTodasNotificacoesLidas,
   obterPerfil,
   removerBloqueio,
 } from '../modulos/catalogo/catalogo.servico.js'
@@ -51,11 +52,20 @@ import {
   esquemaLogin,
   esquemaNovoAgendamento,
   esquemaPerfil,
+  esquemaRegistrarPushAdmin,
+  esquemaRemoverPushAdmin,
   esquemaServico,
   esquemaStatus,
   esquemaTrocarSenha,
   uuid,
 } from './validacoes.js'
+import {
+  chavePublicaVapid,
+  consultarInscricao,
+  pushConfigurado,
+  registrarInscricao,
+  removerInscricao,
+} from '../modulos/notificacoes-push/notificacoes-push.servico.js'
 import { z } from 'zod'
 
 export const rotasAdmin = Router()
@@ -88,6 +98,7 @@ rotasAdmin.post(
 
 rotasAdmin.post(
   '/autenticacao/renovar',
+  limiteSessao,
   exigirOrigemPermitida,
   assincrono(async (requisicao, resposta) => {
     responderSessao(resposta, await renovarSessao(lerCookie(requisicao, NOME_COOKIE_REFRESH)))
@@ -96,6 +107,7 @@ rotasAdmin.post(
 
 rotasAdmin.post(
   '/autenticacao/logout',
+  limiteSessao,
   exigirOrigemPermitida,
   assincrono(async (requisicao, resposta) => {
     await logout(lerCookie(requisicao, NOME_COOKIE_REFRESH))
@@ -127,7 +139,7 @@ const esquemaListaAdmin = z.object({
   status: z.enum(['confirmado', 'concluido', 'cancelado', 'faltou']).optional(),
   barbeiroId: uuid.optional(),
   limite: z.coerce.number().int().min(1).max(500).default(100),
-  deslocamento: z.coerce.number().int().min(0).default(0),
+  deslocamento: z.coerce.number().int().min(0).max(10_000).default(0),
 })
 
 rotasAdmin.get(
@@ -142,7 +154,7 @@ rotasAdmin.post(
   '/agendamentos',
   assincrono(async (requisicao, resposta) => {
     const dados = esquemaNovoAgendamento.parse(requisicao.body)
-    resposta.status(201).json({ agendamento: await criarAgendamento(dados) })
+    resposta.status(201).json({ agendamento: await criarAgendamento(dados, { origem: 'admin' }) })
   }),
 )
 
@@ -284,6 +296,13 @@ rotasAdmin.get(
 )
 
 rotasAdmin.patch(
+  '/notificacoes/lidas',
+  assincrono(async (_requisicao, resposta) => {
+    resposta.json({ marcadas: await marcarTodasNotificacoesLidas() })
+  }),
+)
+
+rotasAdmin.patch(
   '/notificacoes/:id/lida',
   assincrono(async (requisicao, resposta) => {
     await marcarNotificacaoLida(uuid.parse(requisicao.params.id))
@@ -295,5 +314,55 @@ rotasAdmin.get(
   '/estatisticas',
   assincrono(async (_requisicao, resposta) => {
     resposta.json({ estatisticas: await estatisticas() })
+  }),
+)
+
+// --- Notificações push do administrador -------------------------------
+// Todas atrás do exigirAdmin acima: a inscrição fica vinculada ao
+// administrador autenticado, nunca a um id vindo do corpo.
+
+rotasAdmin.get('/notificacoes-push/chave-publica', (_requisicao, resposta) => {
+  resposta.json({ configurado: pushConfigurado(), chavePublica: chavePublicaVapid() })
+})
+
+rotasAdmin.post(
+  '/notificacoes-push/inscricoes',
+  limiteInscricaoPush,
+  assincrono(async (requisicao, resposta) => {
+    const { inscricao } = esquemaRegistrarPushAdmin.parse(requisicao.body)
+    const resultado = await registrarInscricao(
+      { tipo: 'admin', administradorId: requisicao.administrador.id },
+      inscricao,
+      requisicao.get('user-agent'),
+    )
+    resposta.status(201).json(resultado)
+  }),
+)
+
+rotasAdmin.post(
+  '/notificacoes-push/inscricoes/status',
+  limiteInscricaoPush,
+  assincrono(async (requisicao, resposta) => {
+    const { endpoint } = esquemaRemoverPushAdmin.parse(requisicao.body)
+    resposta.json(
+      await consultarInscricao(
+        { tipo: 'admin', administradorId: requisicao.administrador.id },
+        endpoint,
+      ),
+    )
+  }),
+)
+
+rotasAdmin.delete(
+  '/notificacoes-push/inscricoes',
+  limiteInscricaoPush,
+  assincrono(async (requisicao, resposta) => {
+    const { endpoint } = esquemaRemoverPushAdmin.parse(requisicao.body)
+    resposta.json(
+      await removerInscricao(
+        { tipo: 'admin', administradorId: requisicao.administrador.id },
+        endpoint,
+      ),
+    )
   }),
 )

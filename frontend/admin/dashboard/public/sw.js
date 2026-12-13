@@ -1,5 +1,5 @@
 // Service Worker - Barber App
-const CACHE_NAME = 'barber-app-v3'
+const CACHE_NAME = 'barber-app-v4'
 
 const ESSENTIAL_ASSETS = [
   '/',
@@ -79,4 +79,78 @@ self.addEventListener('message', (event) => {
       Promise.all(names.map((name) => caches.delete(name)))
     )
   }
+})
+
+// ---------------------------------------------------------------------
+// Notificações push (Web Push) do administrador
+// ---------------------------------------------------------------------
+
+const ICONE_PADRAO = '/assets/images/logos/logo.png'
+
+self.addEventListener('push', (event) => {
+  let dados = {}
+  try {
+    dados = event.data ? event.data.json() : {}
+  } catch {
+    dados = { corpo: event.data ? event.data.text() : '' }
+  }
+
+  const titulo = dados.titulo || 'Agenda Jhoninha'
+  const opcoes = {
+    body: dados.corpo || 'Você tem uma novidade na agenda.',
+    icon: dados.icone || ICONE_PADRAO,
+    badge: dados.badge || ICONE_PADRAO,
+    tag: dados.tag || 'agenda-jhoninha',
+    renotify: true,
+    vibrate: [80, 40, 80],
+    data: {
+      // Só destinos internos são aceitos (sem open redirect).
+      url: typeof dados.url === 'string' && dados.url.startsWith('/#/')
+        ? dados.url
+        : '/#/agendamentos',
+      agendamentoId: dados.agendamentoId,
+      evento: dados.evento,
+    },
+  }
+
+  event.waitUntil(self.registration.showNotification(titulo, opcoes))
+})
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  const destino = event.notification.data?.url || '/#/agendamentos'
+  const urlDestino = new URL(destino, self.location.origin).href
+
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: 'window', includeUncontrolled: true })
+      .then((abas) => {
+        for (const aba of abas) {
+          if (new URL(aba.url).origin === self.location.origin && 'focus' in aba) {
+            aba.navigate(urlDestino).catch(() => {})
+            return aba.focus()
+          }
+        }
+        return self.clients.openWindow(urlDestino)
+      }),
+  )
+})
+
+self.addEventListener('pushsubscriptionchange', (event) => {
+  // Inscrição rotacionou: reinscreve com a mesma chave e avisa as
+  // páginas abertas; sem página aberta, sincroniza no próximo login.
+  const chaveServidor = event.oldSubscription?.options?.applicationServerKey
+  if (!chaveServidor) return
+  event.waitUntil(
+    self.registration.pushManager
+      .subscribe({ userVisibleOnly: true, applicationServerKey: chaveServidor })
+      .then(() =>
+        self.clients
+          .matchAll({ type: 'window', includeUncontrolled: true })
+          .then((abas) =>
+            abas.forEach((aba) => aba.postMessage({ tipo: 'push-inscricao-mudou' })),
+          ),
+      )
+      .catch(() => {}),
+  )
 })

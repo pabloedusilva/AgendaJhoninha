@@ -66,9 +66,39 @@ export const limiteLogin = rateLimit({
   },
 })
 
+// Leitura pública (disponibilidade/catálogo): teto próprio, mais
+// alto que o de escrita, mas que impede um único IP de virar
+// milhares de consultas por minuto ao banco.
+export const limiteLeituraPublica = rateLimit({
+  windowMs: 60_000,
+  limit: 180,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: respostaLimite,
+})
+
+// Renovação/logout de sessão: freio dedicado contra loop de refresh.
+export const limiteSessao = rateLimit({
+  windowMs: 15 * 60_000,
+  limit: 60,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: respostaLimite,
+})
+
 export const limiteAgendamento = rateLimit({
   windowMs: 60 * 60_000,
   limit: 20,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: respostaLimite,
+})
+
+// Inscrição/cancelamento de push: ação rara por aparelho; limite
+// generoso para uso legítimo, mas impede cadastro em massa.
+export const limiteInscricaoPush = rateLimit({
+  windowMs: 60 * 60_000,
+  limit: 60,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   message: respostaLimite,

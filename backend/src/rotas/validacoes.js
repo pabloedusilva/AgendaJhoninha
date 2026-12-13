@@ -99,9 +99,59 @@ export const esquemaPerfil = z.object({
   telefone: z.string().trim().max(30).optional(),
   whatsapp: z.string().trim().max(30).optional(),
   instagram: z.string().trim().max(120).optional(),
+  instagramAtivo: z.boolean().optional(),
+  whatsappAtivo: z.boolean().optional(),
   endereco: z.string().trim().max(250).optional(),
 })
 
 export const esquemaStatus = z.object({
   status: z.enum(['confirmado', 'concluido', 'cancelado', 'faltou']),
+})
+
+// --- Notificações push --------------------------------------------------
+// Endpoint do serviço de push: sempre HTTPS, sem credenciais na URL e
+// com tamanho limitado. As chaves são base64url geradas pelo navegador.
+const endpointPush = z
+  .string()
+  .max(2048, 'Inscrição de notificação inválida.')
+  .refine((valor) => {
+    try {
+      const url = new URL(valor)
+      return url.protocol === 'https:' && !url.username && !url.password
+    } catch {
+      return false
+    }
+  }, 'Inscrição de notificação inválida.')
+
+const chavePush = (minimo, maximo) =>
+  z
+    .string()
+    .min(minimo, 'Inscrição de notificação inválida.')
+    .max(maximo, 'Inscrição de notificação inválida.')
+    .regex(/^[A-Za-z0-9_-]+$/, 'Inscrição de notificação inválida.')
+
+export const esquemaInscricaoPush = z.object({
+  endpoint: endpointPush,
+  keys: z.object({
+    p256dh: chavePush(80, 120),
+    auth: chavePush(16, 40),
+  }),
+})
+
+export const esquemaRegistrarPushCliente = z.object({
+  telefone,
+  inscricao: esquemaInscricaoPush,
+})
+
+export const esquemaRegistrarPushAdmin = z.object({
+  inscricao: esquemaInscricaoPush,
+})
+
+export const esquemaRemoverPushCliente = z.object({
+  telefone,
+  endpoint: endpointPush,
+})
+
+export const esquemaRemoverPushAdmin = z.object({
+  endpoint: endpointPush,
 })

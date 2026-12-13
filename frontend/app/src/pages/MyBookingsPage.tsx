@@ -21,18 +21,15 @@ export default function MyBookingsPage() {
   const [showNotificationModal, setShowNotificationModal] = useState(false)
   const [hasCheckedNotifications, setHasCheckedNotifications] = useState(false)
   
-  const { shouldShowModal, requestPermission, denyPermission, resetPreference } = useNotificationPermission()
-
-  // Cleanup: Reset "disabled" preference when leaving the page
-  useEffect(() => {
-    return () => {
-      const preference = localStorage.getItem('notification_preference')
-      // Only reset if user denied (disabled), keep if enabled
-      if (preference === 'disabled') {
-        resetPreference()
-      }
-    }
-  }, [resetPreference])
+  const {
+    estado: estadoPush,
+    processando: processandoPush,
+    precisaInstalarNoIOS,
+    shouldShowModal,
+    requestPermission,
+    desativar: desativarPush,
+    denyPermission,
+  } = useNotificationPermission(userPhone)
 
   // Check notifications only once when component mounts
   useEffect(() => {
@@ -135,6 +132,36 @@ export default function MyBookingsPage() {
       </div>
 
       <div className="grid gap-6 md:gap-7 w-full min-w-0">
+        <div className="card grid gap-3" aria-live="polite">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-text/90 font-semibold text-lg">Notificações do agendamento</h2>
+              <p className="text-text/60 text-sm">
+                {estadoPush === 'ativado'
+                  ? 'Ativadas neste aparelho. Avisamos se o barbeiro cancelar ou remarcar seu horário.'
+                  : estadoPush === 'negado'
+                    ? 'Bloqueadas no navegador. Libere as notificações nas configurações do site para ativar.'
+                    : estadoPush === 'nao_configurado'
+                      ? 'Indisponíveis no momento. Tente novamente mais tarde.'
+                      : precisaInstalarNoIOS
+                        ? 'No iPhone, instale o app na tela inicial para receber os avisos.'
+                        : estadoPush === 'nao_suportado'
+                          ? 'Este navegador não suporta notificações push.'
+                          : 'Receba a confirmação e avisos se o barbeiro cancelar seu horário.'}
+              </p>
+            </div>
+            {estadoPush === 'ativado' ? (
+              <Button variant="outline" onClick={desativarPush} disabled={processandoPush}>
+                {processandoPush ? 'Desativando...' : 'Desativar'}
+              </Button>
+            ) : estadoPush === 'desativado' ? (
+              <Button variant="primary" onClick={requestPermission} disabled={processandoPush}>
+                {processandoPush ? 'Ativando...' : 'Ativar notificações'}
+              </Button>
+            ) : null}
+          </div>
+        </div>
+
         <div className="grid gap-4">
           <div className="grid gap-3">
             <h2 className="text-text/90 font-semibold text-lg">Histórico</h2>

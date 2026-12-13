@@ -1,5 +1,7 @@
 {
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1189.0",
+    "@aws-sdk/lib-storage": "^3.1189.0",
     "bcryptjs": "^3.0.2",
     "cors": "^2.8.5",
     "express": "^4.21.2",
@@ -7,6 +9,7 @@
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",
     "pg": "^8.13.1",
+    "web-push": "^4.0.0",
     "zod": "^3.24.1"
   },
   "description": "API de agendamentos da barbearia Jhoninha do Corte",
@@ -16,11 +19,14 @@
   "name": "agenda-jhoninha-backend",
   "private": true,
   "scripts": {
-    "dev": "node --watch src/servidor.js",
-    "migrar": "node scripts/migrar.js",
-    "seed": "node scripts/seed.js",
-    "start": "node src/servidor.js",
-    "test": "node --env-file=testes/ambiente-teste.env --test testes/*.test.js"
+    "dev": "node --env-file=.env --watch src/servidor.js",
+    "migrar": "node --env-file=.env scripts/migrar.js",
+    "seed": "node --env-file=.env scripts/seed.js",
+    "start": "node --env-file=.env src/servidor.js",
+    "test": "node --env-file=testes/ambiente-teste.env --test testes/*.test.js",
+    "criar-backup": "node scripts/criar-backup.js",
+    "verificar-backup": "node scripts/verificar-backup.js",
+    "restaurar-backup": "node scripts/restaurar-backup.js"
   },
   "type": "module",
   "version": "1.0.0"

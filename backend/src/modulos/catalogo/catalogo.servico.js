@@ -5,6 +5,27 @@
 import { consultar, comTransacao } from '../../database/conexao.js'
 import { dataLocalDe, diaDaSemanaLocal, horaLocalDe, localParaUtc } from '../../utilitarios/datas.js'
 import { naoEncontrado } from '../../utilitarios/erros.js'
+import { cacheAplicacao } from '../../utilitarios/cache.js'
+
+// Leituras quentes e quase estáticas ficam em cache com tempos otimizados:
+// - Perfil/Loja: 5s (muda raramente mas precisa ser responsivo para toggles)
+// - Catálogo: 60s (barbeiros/serviços mudam menos frequentemente)
+// - Estatísticas: 30s
+// Coalescência de chamadas simultâneas: uma enxurrada de visitantes
+// vira uma única consulta ao banco. Toda escrita invalida as chaves
+// afetadas na hora, então o painel nunca vê dado velho.
+const CACHE_PERFIL_MS = 5_000
+const CACHE_CATALOGO_MS = 60_000
+const CACHE_ESTATISTICAS_MS = 30_000
+
+export function invalidarCacheCatalogo() {
+  cacheAplicacao.invalidar('catalogo:')
+}
+
+export function invalidarCacheDisponibilidade() {
+  cacheAplicacao.invalidar('disponibilidade:')
+  cacheAplicacao.invalidar('estatisticas')
+}
 
 export const formatarBarbeiro = (linha) => ({
   id: linha.id,
@@ -26,38 +47,49 @@ export const formatarServico = (linha) => ({
 })
 
 export async function listarBarbeiros({ apenasAtivos = true } = {}) {
-  const { rows } = await consultar(
-    `SELECT * FROM barbeiros ${apenasAtivos ? 'WHERE ativo = TRUE' : ''} ORDER BY ordem, nome`,
-  )
-  return rows.map(formatarBarbeiro)
+  return cacheAplicacao.obter(`catalogo:barbeiros:${apenasAtivos ? 'ativos' : 'todos'}`, CACHE_CATALOGO_MS, async () => {
+    const { rows } = await consultar(
+      `SELECT id, nome, especialidade, foto_url, ativo FROM barbeiros
+        ${apenasAtivos ? 'WHERE ativo = TRUE' : ''} ORDER BY ordem, nome`,
+    )
+    return rows.map(formatarBarbeiro)
+  })
 }
 
 export async function listarServicos({ apenasAtivos = true } = {}) {
-  const { rows } = await consultar(
-    `SELECT * FROM servicos ${apenasAtivos ? 'WHERE ativo = TRUE' : ''} ORDER BY ordem, nome`,
-  )
-  return rows.map(formatarServico)
+  return cacheAplicacao.obter(`catalogo:servicos:${apenasAtivos ? 'ativos' : 'todos'}`, CACHE_CATALOGO_MS, async () => {
+    const { rows } = await consultar(
+      `SELECT id, nome, descricao, preco_centavos, duracao_minutos, imagem_url, ativo
+         FROM servicos ${apenasAtivos ? 'WHERE ativo = TRUE' : ''} ORDER BY ordem, nome`,
+    )
+    return rows.map(formatarServico)
+  })
 }
 
 export async function criarBarbeiro(dados) {
-  const { rows } = await consultar(
-    `INSERT INTO barbeiros (nome, especialidade, foto_url, ordem)
-     VALUES ($1, $2, $3, $4) RETURNING *`,
-    [dados.nome, dados.especialidade ?? 'Barbeiro', dados.fotoUrl ?? null, dados.ordem ?? 0],
-  )
-  // Barbeiro novo nasce com o funcionamento padrão da casa
-  // (segunda a sábado, 08:00-12:00 e 14:00-20:00), editável no painel.
-  await comTransacao(async (cliente) => {
-    for (let dia = 1; dia <= 6; dia += 1) {
-      await cliente.query(
-        `INSERT INTO horarios_funcionamento (barbeiro_id, dia_semana, abre, fecha)
-         VALUES ($1, $2, '08:00', '12:00'), ($1, $2, '14:00', '20:00')
-         ON CONFLICT DO NOTHING`,
-        [rows[0].id, dia],
-      )
-    }
+  // Barbeiro e funcionamento padrão nascem na mesma transação, com
+  // uma única inserção dos 12 períodos (segunda a sábado, 08:00-12:00
+  // e 14:00-20:00), editável depois no painel.
+  const barbeiro = await comTransacao(async (cliente) => {
+    const { rows } = await cliente.query(
+      `INSERT INTO barbeiros (nome, especialidade, foto_url, ordem)
+       VALUES ($1, $2, $3, $4)
+       RETURNING id, nome, especialidade, foto_url, ativo`,
+      [dados.nome, dados.especialidade ?? 'Barbeiro', dados.fotoUrl ?? null, dados.ordem ?? 0],
+    )
+    await cliente.query(
+      `INSERT INTO horarios_funcionamento (barbeiro_id, dia_semana, abre, fecha)
+       SELECT $1, dia, periodo.abre, periodo.fecha
+         FROM generate_series(1, 6) AS dia
+         CROSS JOIN (VALUES (TIME '08:00', TIME '12:00'), (TIME '14:00', TIME '20:00'))
+           AS periodo(abre, fecha)
+       ON CONFLICT DO NOTHING`,
+      [rows[0].id],
+    )
+    return formatarBarbeiro(rows[0])
   })
-  return formatarBarbeiro(rows[0])
+  invalidarCacheCatalogo()
+  return barbeiro
 }
 
 export async function atualizarBarbeiro(id, dados) {
@@ -69,19 +101,23 @@ export async function atualizarBarbeiro(id, dados) {
        ativo = COALESCE($5, ativo),
        ordem = COALESCE($6, ordem),
        atualizado_em = now()
-     WHERE id = $1 RETURNING *`,
+     WHERE id = $1 RETURNING id, nome, especialidade, foto_url, ativo`,
     [id, dados.nome ?? null, dados.especialidade ?? null, dados.fotoUrl ?? null, dados.ativo ?? null, dados.ordem ?? null],
   )
   if (!rows[0]) throw naoEncontrado('Barbeiro')
+  invalidarCacheCatalogo()
+  invalidarCacheDisponibilidade()
   return formatarBarbeiro(rows[0])
 }
 
 export async function criarServico(dados) {
   const { rows } = await consultar(
     `INSERT INTO servicos (nome, descricao, preco_centavos, duracao_minutos, imagem_url, ordem)
-     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+     VALUES ($1, $2, $3, $4, $5, $6)
+     RETURNING id, nome, descricao, preco_centavos, duracao_minutos, imagem_url, ativo`,
     [dados.nome, dados.descricao ?? null, dados.precoCentavos, dados.duracaoMinutos, dados.imagemUrl ?? null, dados.ordem ?? 0],
   )
+  invalidarCacheCatalogo()
   return formatarServico(rows[0])
 }
 
@@ -96,7 +132,7 @@ export async function atualizarServico(id, dados) {
        ativo = COALESCE($7, ativo),
        ordem = COALESCE($8, ordem),
        atualizado_em = now()
-     WHERE id = $1 RETURNING *`,
+     WHERE id = $1 RETURNING id, nome, descricao, preco_centavos, duracao_minutos, imagem_url, ativo`,
     [
       id,
       dados.nome ?? null,
@@ -109,6 +145,8 @@ export async function atualizarServico(id, dados) {
     ],
   )
   if (!rows[0]) throw naoEncontrado('Serviço')
+  invalidarCacheCatalogo()
+  invalidarCacheDisponibilidade()
   return formatarServico(rows[0])
 }
 
@@ -122,17 +160,19 @@ export async function desativarBarbeiro(id) {
 }
 
 export async function listarFuncionamento(barbeiroId) {
-  const { rows } = await consultar(
-    `SELECT dia_semana, abre::text AS abre, fecha::text AS fecha
-       FROM horarios_funcionamento WHERE barbeiro_id = $1
-      ORDER BY dia_semana, abre`,
-    [barbeiroId],
-  )
-  return rows.map((linha) => ({
-    diaSemana: linha.dia_semana,
-    abre: linha.abre.slice(0, 5),
-    fecha: linha.fecha.slice(0, 5),
-  }))
+  return cacheAplicacao.obter(`catalogo:funcionamento:${barbeiroId}`, CACHE_CATALOGO_MS, async () => {
+    const { rows } = await consultar(
+      `SELECT dia_semana, abre::text AS abre, fecha::text AS fecha
+         FROM horarios_funcionamento WHERE barbeiro_id = $1
+        ORDER BY dia_semana, abre`,
+      [barbeiroId],
+    )
+    return rows.map((linha) => ({
+      diaSemana: linha.dia_semana,
+      abre: linha.abre.slice(0, 5),
+      fecha: linha.fecha.slice(0, 5),
+    }))
+  })
 }
 
 /** Substitui todos os períodos de funcionamento do barbeiro. */
@@ -141,14 +181,20 @@ export async function definirFuncionamento(barbeiroId, periodos) {
   if (!existe.rows[0]) throw naoEncontrado('Barbeiro')
   await comTransacao(async (cliente) => {
     await cliente.query('DELETE FROM horarios_funcionamento WHERE barbeiro_id = $1', [barbeiroId])
-    for (const periodo of periodos) {
+    if (periodos.length > 0) {
+      // Uma única inserção com todos os períodos, em vez de uma
+      // consulta por período segurando a transação.
+      const valores = periodos.map((_, indice) => `($1, $${indice * 3 + 2}, $${indice * 3 + 3}, $${indice * 3 + 4})`).join(', ')
+      const parametros = [barbeiroId]
+      for (const periodo of periodos) parametros.push(periodo.diaSemana, periodo.abre, periodo.fecha)
       await cliente.query(
-        `INSERT INTO horarios_funcionamento (barbeiro_id, dia_semana, abre, fecha)
-         VALUES ($1, $2, $3, $4)`,
-        [barbeiroId, periodo.diaSemana, periodo.abre, periodo.fecha],
+        `INSERT INTO horarios_funcionamento (barbeiro_id, dia_semana, abre, fecha) VALUES ${valores}`,
+        parametros,
       )
     }
   })
+  invalidarCacheCatalogo()
+  invalidarCacheDisponibilidade()
   return listarFuncionamento(barbeiroId)
 }
 
@@ -156,7 +202,7 @@ export async function listarBloqueios() {
   const { rows } = await consultar(
     `SELECT b.id, b.barbeiro_id, ba.nome AS barbeiro_nome, b.inicio, b.fim, b.motivo
        FROM bloqueios b LEFT JOIN barbeiros ba ON ba.id = b.barbeiro_id
-      WHERE b.fim > now() ORDER BY b.inicio`,
+      WHERE b.fim > now() ORDER BY b.inicio LIMIT 500`,
   )
   return rows.map((linha) => ({
     id: linha.id,
@@ -173,17 +219,33 @@ export async function listarBloqueios() {
 
 export async function criarBloqueio({ barbeiroId, data, horaInicio, horaFim, motivo }) {
   const { rows } = await consultar(
-    `INSERT INTO bloqueios (barbeiro_id, inicio, fim, motivo)
-     VALUES ($1, $2, $3, $4) RETURNING id`,
+    `WITH novo AS (
+       INSERT INTO bloqueios (barbeiro_id, inicio, fim, motivo)
+       VALUES ($1, $2, $3, $4) RETURNING id, barbeiro_id, inicio, fim, motivo
+     )
+     SELECT n.id, n.barbeiro_id, ba.nome AS barbeiro_nome, n.inicio, n.fim, n.motivo
+       FROM novo n LEFT JOIN barbeiros ba ON ba.id = n.barbeiro_id`,
     [barbeiroId ?? null, localParaUtc(data, horaInicio), localParaUtc(data, horaFim), motivo ?? null],
   )
-  const bloqueios = await listarBloqueios()
-  return bloqueios.find((bloqueio) => bloqueio.id === rows[0].id)
+  invalidarCacheDisponibilidade()
+  const linha = rows[0]
+  return {
+    id: linha.id,
+    barbeiroId: linha.barbeiro_id ?? undefined,
+    barbeiroNome: linha.barbeiro_nome ?? undefined,
+    inicio: new Date(linha.inicio).toISOString(),
+    fim: new Date(linha.fim).toISOString(),
+    data: dataLocalDe(new Date(linha.inicio)),
+    horaInicio: horaLocalDe(new Date(linha.inicio)),
+    horaFim: horaLocalDe(new Date(linha.fim)),
+    motivo: linha.motivo ?? undefined,
+  }
 }
 
 export async function removerBloqueio(id) {
   const { rowCount } = await consultar('DELETE FROM bloqueios WHERE id = $1', [id])
   if (rowCount === 0) throw naoEncontrado('Bloqueio')
+  invalidarCacheDisponibilidade()
 }
 
 const PERFIL_PADRAO = {
@@ -192,23 +254,30 @@ const PERFIL_PADRAO = {
   telefone: '',
   whatsapp: '',
   instagram: '',
+  instagramAtivo: true,
+  whatsappAtivo: true,
   endereco: '',
 }
 
 export async function obterPerfil() {
-  const { rows } = await consultar("SELECT valor FROM configuracoes WHERE chave = 'perfil'")
-  return { ...PERFIL_PADRAO, ...(rows[0]?.valor ?? {}) }
+  return cacheAplicacao.obter('catalogo:perfil', CACHE_PERFIL_MS, async () => {
+    const { rows } = await consultar("SELECT valor FROM configuracoes WHERE chave = 'perfil'")
+    return { ...PERFIL_PADRAO, ...(rows[0]?.valor ?? {}) }
+  })
 }
 
 export async function atualizarPerfil(perfil) {
-  const atual = await obterPerfil()
-  const novo = { ...atual, ...perfil }
-  await consultar(
-    `INSERT INTO configuracoes (chave, valor) VALUES ('perfil', $1)
-     ON CONFLICT (chave) DO UPDATE SET valor = EXCLUDED.valor, atualizado_em = now()`,
-    [JSON.stringify(novo)],
+  // Merge feito no próprio banco numa única consulta (sem ler antes):
+  // campos não enviados mantêm o valor atual.
+  const { rows } = await consultar(
+    `INSERT INTO configuracoes (chave, valor) VALUES ('perfil', $1::jsonb)
+     ON CONFLICT (chave) DO UPDATE
+       SET valor = configuracoes.valor || $2::jsonb, atualizado_em = now()
+     RETURNING valor`,
+    [JSON.stringify({ ...PERFIL_PADRAO, ...perfil }), JSON.stringify(perfil)],
   )
-  return novo
+  invalidarCacheCatalogo()
+  return { ...PERFIL_PADRAO, ...rows[0].valor }
 }
 
 /** Resumo público da loja, incluindo se está aberta agora. */
@@ -236,7 +305,18 @@ export async function resumoPublico() {
       })
     }
   }
-  return { ...perfil, abertaAgora, horarios }
+  // Retorna Instagram e WhatsApp apenas se estiverem ativos
+  const perfilPublico = {
+    nome: perfil.nome,
+    slogan: perfil.slogan,
+    telefone: perfil.telefone,
+    endereco: perfil.endereco,
+    instagram: perfil.instagramAtivo && perfil.instagram ? perfil.instagram : '',
+    whatsapp: perfil.whatsappAtivo && perfil.whatsapp ? perfil.whatsapp : '',
+    abertaAgora,
+    horarios,
+  }
+  return perfilPublico
 }
 
 export async function listarNotificacoes(limite = 50) {
@@ -256,16 +336,29 @@ export async function listarNotificacoes(limite = 50) {
   }))
 }
 
+/** Marca todas as não lidas de uma vez: uma consulta, não N simultâneas. */
+export async function marcarTodasNotificacoesLidas() {
+  const { rowCount } = await consultar('UPDATE notificacoes SET lida = TRUE WHERE lida = FALSE')
+  return rowCount
+}
+
 export async function marcarNotificacaoLida(id) {
   const { rowCount } = await consultar('UPDATE notificacoes SET lida = TRUE WHERE id = $1', [id])
   if (rowCount === 0) throw naoEncontrado('Notificação')
 }
 
 export async function estatisticas() {
+  return cacheAplicacao.obter('estatisticas', CACHE_ESTATISTICAS_MS, calcularEstatisticas)
+}
+
+async function calcularEstatisticas() {
   const hoje = dataLocalDe(new Date())
   const inicioHoje = localParaUtc(hoje, '00:00')
   const fimHoje = new Date(inicioHoje.getTime() + 24 * 60 * 60 * 1000)
   const inicioMes = localParaUtc(`${hoje.slice(0, 8)}01`, '00:00')
+  // Todas as contagens olham do início do mês em diante (hoje, mês e
+  // próximos estão nesse intervalo), então o WHERE usa o índice de
+  // inicio em vez de varrer o histórico inteiro a cada abertura.
   const { rows } = await consultar(
     `SELECT
        COUNT(*) FILTER (WHERE inicio >= $1 AND inicio < $2 AND status = 'confirmado')::int AS hoje_confirmados,
@@ -273,7 +366,8 @@ export async function estatisticas() {
        COUNT(*) FILTER (WHERE inicio >= $3 AND status = 'concluido')::int AS mes_concluidos,
        COALESCE(SUM(preco_centavos) FILTER (WHERE inicio >= $3 AND status = 'concluido'), 0)::int AS mes_receita_centavos,
        COUNT(*) FILTER (WHERE status = 'confirmado' AND inicio >= now())::int AS proximos
-     FROM agendamentos`,
+     FROM agendamentos
+    WHERE inicio >= $3`,
     [inicioHoje, fimHoje, inicioMes],
   )
   const linha = rows[0]

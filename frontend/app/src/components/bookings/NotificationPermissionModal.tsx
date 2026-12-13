@@ -135,7 +135,7 @@ export default function NotificationPermissionModal({ onAllow, onDeny }: Notific
                   Ativar Notificações?
                 </h2>
                 <p className="text-text/70 text-sm leading-relaxed">
-                  Receba lembretes sobre seus agendamentos e fique sempre informado quando houver novidades
+                  Receba a confirmação do seu horário e seja avisado na hora se o barbeiro cancelar ou remarcar
                 </p>
               </div>
 
@@ -169,7 +169,7 @@ export default function NotificationPermissionModal({ onAllow, onDeny }: Notific
 
               {/* Privacy Note */}
               <p className="text-xs text-text/50 text-center leading-relaxed">
-                Você pode alterar essa preferência a qualquer momento nas configurações do navegador
+                Você pode desativar quando quiser em Meus Agendamentos
               </p>
             </div>
           </div>

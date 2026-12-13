@@ -43,11 +43,21 @@ export function opcoesCookieRefresh() {
   }
 }
 
-async function criarSessao(cliente, administradorId) {
+async function criarSessao(executor, administradorId) {
   const token = randomBytes(48).toString('base64url')
   const expiraEm = new Date(Date.now() + ambiente.REFRESH_TOKEN_DIAS * 24 * 60 * 60 * 1000)
-  await cliente.query(
-    'INSERT INTO sessoes_refresh (administrador_id, token_hash, expira_em) VALUES ($1, $2, $3)',
+  // Insere a sessão nova e, na mesma consulta, limpa as sessões
+  // expiradas/revogadas antigas do admin: a tabela não cresce sem
+  // limite e nenhuma consulta extra é necessária.
+  await executor.query(
+    `WITH nova AS (
+       INSERT INTO sessoes_refresh (administrador_id, token_hash, expira_em)
+       VALUES ($1, $2, $3) RETURNING id
+     )
+     DELETE FROM sessoes_refresh
+      WHERE administrador_id = $1
+        AND id NOT IN (SELECT id FROM nova)
+        AND (expira_em <= now() OR revogada_em < now() - INTERVAL '30 days')`,
     [administradorId, hashDoToken(token), expiraEm],
   )
   return token
@@ -63,7 +73,8 @@ export async function login(usuario, senha) {
   if (!administrador || !administrador.ativo || !senhaConfere) {
     throw naoAutorizado()
   }
-  const refreshToken = await comTransacao((cliente) => criarSessao(cliente, administrador.id))
+  // Inserção única: sem transação, sem segurar conexão à toa.
+  const refreshToken = await criarSessao({ query: consultar }, administrador.id)
   return {
     accessToken: emitirAccessToken(administrador),
     refreshToken,

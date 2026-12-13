@@ -253,26 +253,70 @@ export default function History() {
       </div>
 
       {/* Estatísticas */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4 animate-fade-in-delayed">
-        <div className="card">
-          <p className="text-text-dim text-sm mb-1">Total</p>
-          <p className="text-2xl font-bold text-text">{stats.total}</p>
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4 md:gap-6 animate-fade-in-delayed">
+        {/* Total */}
+        <div className="stat-card card-hover group">
+          <div className="flex items-start justify-between min-h-[2.5rem]">
+            <p className="text-text-dim text-sm leading-tight">Total</p>
+            <div className="text-text-dim group-hover:scale-110 transition-transform flex-shrink-0">
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+              </svg>
+            </div>
+          </div>
+          <p className="text-3xl font-bold text-text whitespace-nowrap">{stats.total}</p>
         </div>
-        <div className="card">
-          <p className="text-text-dim text-sm mb-1">Concluídos</p>
-          <p className="text-2xl font-bold text-green-400">{stats.completed}</p>
+
+        {/* Concluídos */}
+        <div className="stat-card card-hover group">
+          <div className="flex items-start justify-between min-h-[2.5rem]">
+            <p className="text-text-dim text-sm leading-tight">Concluídos</p>
+            <div className="text-green-400 group-hover:scale-110 transition-transform flex-shrink-0">
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+            </div>
+          </div>
+          <p className="text-3xl font-bold text-text whitespace-nowrap">{stats.completed}</p>
         </div>
-        <div className="card">
-          <p className="text-text-dim text-sm mb-1">Cancelados</p>
-          <p className="text-2xl font-bold text-red-400">{stats.cancelled}</p>
+
+        {/* Cancelados */}
+        <div className="stat-card card-hover group">
+          <div className="flex items-start justify-between min-h-[2.5rem]">
+            <p className="text-text-dim text-sm leading-tight">Cancelados</p>
+            <div className="text-red-400 group-hover:scale-110 transition-transform flex-shrink-0">
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </div>
+          </div>
+          <p className="text-3xl font-bold text-text whitespace-nowrap">{stats.cancelled}</p>
         </div>
-        <div className="card">
-          <p className="text-text-dim text-sm mb-1">Faltaram</p>
-          <p className="text-2xl font-bold text-orange-400">{stats.noShow}</p>
+
+        {/* Faltaram */}
+        <div className="stat-card card-hover group">
+          <div className="flex items-start justify-between min-h-[2.5rem]">
+            <p className="text-text-dim text-sm leading-tight">Faltaram</p>
+            <div className="text-orange-400 group-hover:scale-110 transition-transform flex-shrink-0">
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+            </div>
+          </div>
+          <p className="text-3xl font-bold text-text whitespace-nowrap">{stats.noShow}</p>
         </div>
-        <div className="card">
-          <p className="text-text-dim text-sm mb-1">Receita</p>
-          <p className="text-2xl font-bold text-gold">R$ {stats.totalRevenue.toFixed(2)}</p>
+
+        {/* Receita */}
+        <div className="stat-card card-hover group">
+          <div className="flex items-start justify-between min-h-[2.5rem]">
+            <p className="text-text-dim text-sm leading-tight">Receita</p>
+            <div className="text-gold group-hover:scale-110 transition-transform flex-shrink-0">
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+            </div>
+          </div>
+          <p className="text-3xl font-bold text-text whitespace-nowrap">R$ {stats.totalRevenue.toFixed(2)}</p>
         </div>
       </div>
 

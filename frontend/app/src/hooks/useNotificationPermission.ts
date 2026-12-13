@@ -1,105 +1,120 @@
-import { useState, useEffect, useCallback } from 'react'
+/**
+ * Hook das notificações push do cliente.
+ *
+ * Antes era só a permissão local do navegador; agora ativa o Web Push
+ * de verdade: permissão + inscrição no service worker + registro no
+ * backend vinculado ao telefone. A permissão só é pedida a partir de
+ * uma ação do usuário (botão/modal), nunca ao abrir a página.
+ */
+import { useCallback, useEffect, useState } from 'react'
+import {
+  aoMudarInscricaoPush,
+  appInstalado,
+  ativarPush,
+  desativarPush,
+  ehIOS,
+  estadoPush,
+  invalidarCacheEstado,
+  pushSuportado,
+  sincronizarPush,
+  type EstadoPush,
+} from '@/servicos/notificacoesPush'
 
-interface NotificationPermissionState {
-  permission: NotificationPermission
-  isSupported: boolean
-}
+const CHAVE_PREFERENCIA = 'notification_preference'
 
-const PREFERENCE_KEY = 'notification_preference'
+export function useNotificationPermission(telefone?: string | null) {
+  const [estado, setEstado] = useState<EstadoPush>(() =>
+    pushSuportado() ? 'desativado' : 'nao_suportado',
+  )
+  const [processando, setProcessando] = useState(false)
 
-export function useNotificationPermission() {
-  const [state, setState] = useState<NotificationPermissionState>({
-    permission: 'Notification' in window ? Notification.permission : 'denied',
-    isSupported: 'Notification' in window
-  })
+  const atualizarEstado = useCallback(async () => {
+    setEstado(await estadoPush(telefone).catch((): EstadoPush => 'desativado'))
+  }, [telefone])
 
+  // Ao conhecer o telefone: confere o estado e ressincroniza a
+  // inscrição de quem já tinha ativado (sem pedir permissão).
   useEffect(() => {
-    // Listen for permission changes (if supported)
-    if ('permissions' in navigator && 'Notification' in window) {
-      navigator.permissions.query({ name: 'notifications' as PermissionName })
-        .then((permissionStatus) => {
-          // Update initial state
-          setState(prev => ({ 
-            ...prev, 
-            permission: permissionStatus.state as NotificationPermission 
-          }))
-          
-          // Listen for changes
-          permissionStatus.addEventListener('change', () => {
-            setState(prev => ({ 
-              ...prev, 
-              permission: permissionStatus.state as NotificationPermission 
-            }))
-          })
-        })
-        .catch((err) => {
-          console.warn('[Notifications] Permissions API not available:', err)
-        })
+    if (!telefone) return
+    let ativo = true
+    let timeoutId: NodeJS.Timeout
+    
+    // Debounce para evitar múltiplas chamadas simultâneas
+    const verificarEstado = async () => {
+      try {
+        await sincronizarPush(telefone)
+        const novoEstado = await estadoPush(telefone)
+        if (ativo) setEstado(novoEstado)
+      } catch (error) {
+        // Silenciosamente falha, o estado permanece no valor atual
+      }
     }
-  }, [])
+    
+    // Aguarda 1 segundo antes de verificar (debounce maior)
+    timeoutId = setTimeout(verificarEstado, 1000)
+    
+    const parar = aoMudarInscricaoPush(() => {
+      sincronizarPush(telefone).then(atualizarEstado).catch(() => {})
+    })
+    
+    return () => {
+      ativo = false
+      clearTimeout(timeoutId)
+      parar()
+    }
+  }, [telefone, atualizarEstado])
 
   const shouldShowModal = useCallback(() => {
-    // Show modal if:
-    // 1. Notifications are supported
-    // 2. Permission is not granted
-    const preference = localStorage.getItem(PREFERENCE_KEY)
-    return (
-      state.isSupported && 
-      state.permission !== 'granted' &&
-      preference !== 'enabled'
-    )
-  }, [state.isSupported, state.permission])
+    if (!pushSuportado() || estado !== 'desativado') return false
+    // Não insistir com quem já decidiu (ativou ou recusou antes).
+    return localStorage.getItem(CHAVE_PREFERENCIA) === null
+  }, [estado])
 
   const requestPermission = useCallback(async () => {
-    if (!state.isSupported) {
-      console.warn('[Notifications] Not supported in this browser')
-      return false
-    }
-
+    if (!telefone) return false
+    setProcessando(true)
+    invalidarCacheEstado() // Limpa cache antes
     try {
-      // Request permission
-      const permission = await Notification.requestPermission()
-      setState(prev => ({ ...prev, permission }))
-
-      if (permission === 'granted') {
-        localStorage.setItem(PREFERENCE_KEY, 'enabled')
-        
-        // Show a test notification
-        new Notification('Notificações Ativadas! 🔔', {
-          body: 'Você receberá lembretes sobre seus agendamentos.',
-          icon: '/assets/images/logos/logo.png',
-          badge: '/assets/images/logos/logo.png',
-          tag: 'notification-enabled',
-          requireInteraction: false
-        })
-        
-        return true
-      } else {
-        localStorage.setItem(PREFERENCE_KEY, 'disabled')
-        return false
-      }
-    } catch (error) {
-      console.error('[Notifications] Error requesting permission:', error)
-      localStorage.setItem(PREFERENCE_KEY, 'disabled')
+      const novoEstado = await ativarPush(telefone)
+      setEstado(novoEstado)
+      return novoEstado === 'ativado'
+    } catch {
+      setEstado(await estadoPush(telefone).catch((): EstadoPush => 'desativado'))
       return false
+    } finally {
+      setProcessando(false)
     }
-  }, [state.isSupported])
+  }, [telefone])
+
+  const desativar = useCallback(async () => {
+    if (!telefone) return
+    setProcessando(true)
+    invalidarCacheEstado() // Limpa cache antes
+    try {
+      setEstado(await desativarPush(telefone))
+    } finally {
+      setProcessando(false)
+    }
+  }, [telefone])
 
   const denyPermission = useCallback(() => {
-    // Mark as denied for this session only (will show again on next visit)
-    localStorage.setItem(PREFERENCE_KEY, 'disabled')
+    localStorage.setItem(CHAVE_PREFERENCIA, 'disabled')
   }, [])
 
   const resetPreference = useCallback(() => {
-    // Remove preference to show modal again
-    localStorage.removeItem(PREFERENCE_KEY)
+    localStorage.removeItem(CHAVE_PREFERENCIA)
   }, [])
 
   return {
-    ...state,
+    estado,
+    processando,
+    isSupported: pushSuportado(),
+    // No iPhone o push exige o app instalado na tela inicial.
+    precisaInstalarNoIOS: ehIOS() && !appInstalado() && !pushSuportado(),
     shouldShowModal,
     requestPermission,
+    desativar,
     denyPermission,
-    resetPreference
+    resetPreference,
   }
 }

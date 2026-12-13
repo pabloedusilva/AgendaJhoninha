@@ -1,6 +1,7 @@
 import {
   listarNotificacoes,
   marcarNotificacaoLida,
+  marcarTodasNotificacoesLidas,
   type NotificacaoApi,
 } from '@barber/lib/api'
 import type { AppNotification } from '../types'
@@ -24,4 +25,8 @@ export async function buscarNotificacoes(): Promise<AppNotification[]> {
 
 export async function marcarComoLida(id: string): Promise<void> {
   await marcarNotificacaoLida(id)
+}
+
+export async function marcarTodasComoLidas(): Promise<void> {
+  await marcarTodasNotificacoesLidas()
 }
