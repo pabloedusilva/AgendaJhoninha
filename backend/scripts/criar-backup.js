@@ -14,6 +14,7 @@ import { execSync } from 'child_process'
 import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
+import { URL } from 'url'
 import { S3Client, PutObjectCommand, ListObjectsV2Command, DeleteObjectCommand } from '@aws-sdk/client-s3'
 
 // Configuração via variáveis de ambiente
@@ -76,32 +77,52 @@ async function criarBackup() {
     }
     fs.mkdirSync(tempDir, { recursive: true })
     
-    // 2. Resolver host para IPv4 e reconstruir URL
+    // 2. Resolver host para IPv4 e reconstruir conexão
     log('Resolvendo hostname para IPv4...')
     const urlObj = new URL(config.databaseUrl)
     const hostname = urlObj.hostname
+    const username = urlObj.username
+    const password = urlObj.password
+    const port = urlObj.port || '5432'
+    const database = urlObj.pathname.substring(1) // Remove o '/' inicial
     
-    // Usar getent para forçar resolução IPv4
+    log(`Hostname original: ${hostname}`)
+    
+    // Usar dig para forçar resolução IPv4
     let ipv4Address
     try {
-      const getentResult = execSync(`getent ahostsv4 ${hostname} | head -n1 | awk '{print $1}'`, { encoding: 'utf8' })
-      ipv4Address = getentResult.trim()
-      if (!ipv4Address) {
-        throw new Error('Nenhum endereço IPv4 encontrado')
+      // Tentar com dig primeiro
+      let digResult
+      try {
+        digResult = execSync(`dig +short A ${hostname} | head -n1`, { encoding: 'utf8' })
+        ipv4Address = digResult.trim()
+      } catch {
+        // Fallback: getent
+        const getentResult = execSync(`getent ahostsv4 ${hostname} | head -n1 | awk '{print $1}'`, { encoding: 'utf8' })
+        ipv4Address = getentResult.trim()
+      }
+      
+      if (!ipv4Address || ipv4Address.includes(':')) {
+        throw new Error('Nenhum endereço IPv4 válido encontrado')
       }
       log(`Resolvido ${hostname} -> ${ipv4Address}`)
     } catch (err) {
       erro('Falha ao resolver hostname para IPv4', err)
     }
     
-    // Reconstruir URL com IP ao invés de hostname
-    urlObj.hostname = ipv4Address
-    const databaseUrlWithIp = urlObj.toString()
-    
-    // 3. Executar pg_dump
+    // 3. Executar pg_dump usando variáveis de ambiente (mais confiável que URL)
     log('Executando pg_dump...')
-    const env = { ...process.env, PGCLIENTENCODING: 'UTF8' }
-    const pgDumpCmd = `pg_dump "${databaseUrlWithIp}" --format=custom --no-owner --no-acl --file="${dumpPath}"`
+    const env = { 
+      ...process.env,
+      PGHOST: ipv4Address,
+      PGPORT: port,
+      PGDATABASE: database,
+      PGUSER: username,
+      PGPASSWORD: password,
+      PGCLIENTENCODING: 'UTF8'
+    }
+    
+    const pgDumpCmd = `pg_dump --format=custom --no-owner --no-acl --file="${dumpPath}"`
     execSync(pgDumpCmd, { stdio: 'inherit', env })
     
     const dumpSize = fs.statSync(dumpPath).size
