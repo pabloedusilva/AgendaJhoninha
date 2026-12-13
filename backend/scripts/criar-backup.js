@@ -15,7 +15,11 @@ import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import { URL } from 'url'
+import { promisify } from 'util'
+import { resolve4 } from 'dns'
 import { S3Client, PutObjectCommand, ListObjectsV2Command, DeleteObjectCommand } from '@aws-sdk/client-s3'
+
+const resolve4Async = promisify(resolve4)
 
 // Configuração via variáveis de ambiente
 const config = {
@@ -77,7 +81,7 @@ async function criarBackup() {
     }
     fs.mkdirSync(tempDir, { recursive: true })
     
-    // 2. Resolver host para IPv4 e reconstruir conexão
+    // 2. Resolver host para IPv4 usando DNS nativo do Node.js
     log('Resolvendo hostname para IPv4...')
     const urlObj = new URL(config.databaseUrl)
     const hostname = urlObj.hostname
@@ -88,26 +92,37 @@ async function criarBackup() {
     
     log(`Hostname original: ${hostname}`)
     
-    // Usar dig para forçar resolução IPv4
+    // Usar DNS nativo do Node.js (força IPv4)
     let ipv4Address
     try {
-      // Tentar com dig primeiro
-      let digResult
-      try {
-        digResult = execSync(`dig +short A ${hostname} | head -n1`, { encoding: 'utf8' })
-        ipv4Address = digResult.trim()
-      } catch {
-        // Fallback: getent
-        const getentResult = execSync(`getent ahostsv4 ${hostname} | head -n1 | awk '{print $1}'`, { encoding: 'utf8' })
-        ipv4Address = getentResult.trim()
+      const addresses = await resolve4Async(hostname)
+      if (!addresses || addresses.length === 0) {
+        throw new Error('Nenhum endereço IPv4 encontrado via DNS')
       }
-      
-      if (!ipv4Address || ipv4Address.includes(':')) {
-        throw new Error('Nenhum endereço IPv4 válido encontrado')
-      }
-      log(`Resolvido ${hostname} -> ${ipv4Address}`)
+      ipv4Address = addresses[0]
+      log(`Resolvido ${hostname} -> ${ipv4Address} (via Node.js DNS)`)
     } catch (err) {
-      erro('Falha ao resolver hostname para IPv4', err)
+      log(`Erro ao resolver com Node.js DNS: ${err.message}`)
+      
+      // Fallback: tentar com comandos do sistema
+      try {
+        log('Tentando fallback com dig...')
+        const digResult = execSync(`dig +short A ${hostname} | head -n1`, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] })
+        ipv4Address = digResult.trim()
+        
+        if (!ipv4Address) {
+          log('dig não retornou resultado. Tentando getent...')
+          const getentResult = execSync(`getent ahostsv4 ${hostname} | head -n1 | awk '{print $1}'`, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] })
+          ipv4Address = getentResult.trim()
+        }
+        
+        if (!ipv4Address || ipv4Address.includes(':')) {
+          throw new Error('Nenhum endereço IPv4 válido encontrado')
+        }
+        log(`Resolvido ${hostname} -> ${ipv4Address} (via fallback)`)
+      } catch (fallbackErr) {
+        erro('Falha ao resolver hostname para IPv4', fallbackErr)
+      }
     }
     
     // 3. Executar pg_dump usando variáveis de ambiente (mais confiável que URL)
@@ -122,6 +137,7 @@ async function criarBackup() {
       PGCLIENTENCODING: 'UTF8'
     }
     
+    log(`Conectando em: ${ipv4Address}:${port}/${database} como ${username}`)
     const pgDumpCmd = `pg_dump --format=custom --no-owner --no-acl --file="${dumpPath}"`
     execSync(pgDumpCmd, { stdio: 'inherit', env })
     
