@@ -78,8 +78,10 @@ async function criarBackup() {
     
     // 2. Executar pg_dump
     log('Executando pg_dump...')
+    // Configurar para usar IPv4 no pg_dump
+    const env = { ...process.env, PGCLIENTENCODING: 'UTF8' }
     const pgDumpCmd = `pg_dump "${config.databaseUrl}" --format=custom --no-owner --no-acl --file="${dumpPath}"`
-    execSync(pgDumpCmd, { stdio: 'inherit' })
+    execSync(pgDumpCmd, { stdio: 'inherit', env })
     
     const dumpSize = fs.statSync(dumpPath).size
     log(`Dump criado: ${(dumpSize / 1024 / 1024).toFixed(2)} MB`)
