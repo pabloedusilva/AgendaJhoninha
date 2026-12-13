@@ -91,23 +91,69 @@ export function opcoesCookieRefresh({ persistente = true, expiraEm = null, requi
   return opcoes
 }
 
+// A migration 004 adiciona familia_id/persistente/ultimo_uso_em.
+// Se o deploy subir antes dela, a sessão NÃO pode quebrar com erro
+// 500 (login e F5 cairiam): detecta o esquema uma vez, avisa no log
+// e usa as colunas antigas até a migration rodar. A segurança não
+// muda: token opaco no cookie httpOnly, só o hash no banco.
+let esquemaNovoSessoes = null
+let avisouEsquemaAntigo = false
+
+async function esquemaSessoesAtualizado() {
+  if (esquemaNovoSessoes !== null) return esquemaNovoSessoes
+  try {
+    const { rows } = await consultar(
+      `SELECT count(*)::int AS total FROM information_schema.columns
+        WHERE table_name = 'sessoes_refresh'
+          AND column_name IN ('familia_id', 'persistente', 'ultimo_uso_em')`,
+    )
+    esquemaNovoSessoes = rows[0]?.total === 3
+  } catch {
+    // Sem conseguir conferir, assume o esquema novo e deixa o erro
+    // real aparecer na consulta da sessão, sem mascarar falha.
+    return true
+  }
+  if (!esquemaNovoSessoes && !avisouEsquemaAntigo) {
+    avisouEsquemaAntigo = true
+    console.warn(
+      '[autenticacao] Migration 004 ainda não aplicada no banco: ' +
+        'sessão funcionando no esquema antigo. Rode "npm run migrar" no backend.',
+    )
+  }
+  return esquemaNovoSessoes
+}
+
 async function criarSessao(executor, administradorId, { persistente, expiraEm, familiaId }) {
   const token = randomBytes(48).toString('base64url')
   // Insere a sessão nova e, na mesma consulta, limpa as sessões
   // expiradas/revogadas antigas do admin: a tabela não cresce sem
   // limite e nenhuma consulta extra é necessária.
-  await executor.query(
-    `WITH nova AS (
-       INSERT INTO sessoes_refresh
-         (administrador_id, token_hash, expira_em, persistente, familia_id, ultimo_uso_em)
-       VALUES ($1, $2, $3, $4, $5, now()) RETURNING id
-     )
-     DELETE FROM sessoes_refresh
-      WHERE administrador_id = $1
-        AND id NOT IN (SELECT id FROM nova)
-        AND (expira_em <= now() OR revogada_em < now() - INTERVAL '30 days')`,
-    [administradorId, hashDoToken(token), expiraEm, persistente, familiaId],
-  )
+  if (await esquemaSessoesAtualizado()) {
+    await executor.query(
+      `WITH nova AS (
+         INSERT INTO sessoes_refresh
+           (administrador_id, token_hash, expira_em, persistente, familia_id, ultimo_uso_em)
+         VALUES ($1, $2, $3, $4, $5, now()) RETURNING id
+       )
+       DELETE FROM sessoes_refresh
+        WHERE administrador_id = $1
+          AND id NOT IN (SELECT id FROM nova)
+          AND (expira_em <= now() OR revogada_em < now() - INTERVAL '30 days')`,
+      [administradorId, hashDoToken(token), expiraEm, persistente, familiaId],
+    )
+  } else {
+    await executor.query(
+      `WITH nova AS (
+         INSERT INTO sessoes_refresh (administrador_id, token_hash, expira_em)
+         VALUES ($1, $2, $3) RETURNING id
+       )
+       DELETE FROM sessoes_refresh
+        WHERE administrador_id = $1
+          AND id NOT IN (SELECT id FROM nova)
+          AND (expira_em <= now() OR revogada_em < now() - INTERVAL '30 days')`,
+      [administradorId, hashDoToken(token), expiraEm],
+    )
+  }
   return token
 }
 
@@ -150,20 +196,40 @@ export async function login(usuario, senha, { manterConectado = false } = {}) {
 /** Rotaciona o refresh token: o antigo é revogado e um novo é emitido. */
 export async function renovarSessao(refreshToken) {
   if (!refreshToken) throw naoAutorizado('Sessão expirada. Faça login novamente.')
+  const esquemaNovo = await esquemaSessoesAtualizado()
   return comTransacao(async (cliente) => {
     const { rows } = await cliente.query(
-      `SELECT s.id AS sessao_id, s.expira_em, s.revogada_em,
-              s.persistente, s.familia_id,
-              a.id, a.nome, a.usuario, a.papel, a.ativo
-         FROM sessoes_refresh s
-         JOIN administradores a ON a.id = s.administrador_id
-        WHERE s.token_hash = $1
-        FOR UPDATE OF s`,
+      esquemaNovo
+        ? `SELECT s.id AS sessao_id, s.expira_em, s.revogada_em,
+                  s.persistente, s.familia_id,
+                  a.id, a.nome, a.usuario, a.papel, a.ativo
+             FROM sessoes_refresh s
+             JOIN administradores a ON a.id = s.administrador_id
+            WHERE s.token_hash = $1
+            FOR UPDATE OF s`
+        : // Esquema antigo (sem migration 004): sem família nem
+          // flag de persistência; o prazo absoluto continua valendo
+          // e a persistência é deduzida dele mais abaixo.
+          `SELECT s.id AS sessao_id, s.expira_em, s.revogada_em,
+                  a.id, a.nome, a.usuario, a.papel, a.ativo
+             FROM sessoes_refresh s
+             JOIN administradores a ON a.id = s.administrador_id
+            WHERE s.token_hash = $1
+            FOR UPDATE OF s`,
       [hashDoToken(refreshToken)],
     )
     const sessao = rows[0]
     const expirada = !sessao || new Date(sessao.expira_em) <= new Date() || !sessao.ativo
     if (expirada) throw naoAutorizado('Sessão expirada. Faça login novamente.')
+
+    if (!esquemaNovo) {
+      // Sem família, a tolerância de corrida é: token substituído
+      // há poucos segundos e ainda dentro do prazo absoluto.
+      sessao.familia_id = null
+      sessao.persistente =
+        new Date(sessao.expira_em).getTime() - Date.now() >
+        ambiente.SESSAO_CURTA_HORAS * 60 * 60 * 1000
+    }
 
     if (sessao.revogada_em) {
       // Corrida de renovação: o token foi substituído há poucos
@@ -172,19 +238,38 @@ export async function renovarSessao(refreshToken) {
       // deslogar. Se a família foi encerrada (logout, troca de
       // senha/usuário), não há sessão ativa e a renovação falha.
       const revogadaHaMs = Date.now() - new Date(sessao.revogada_em).getTime()
-      const { rows: ativas } = await cliente.query(
-        `SELECT id FROM sessoes_refresh
-          WHERE familia_id = $1 AND revogada_em IS NULL AND expira_em > now()
-          FOR UPDATE`,
-        [sessao.familia_id],
-      )
-      if (revogadaHaMs > TOLERANCIA_ROTACAO_MS || ativas.length === 0) {
+      if (revogadaHaMs > TOLERANCIA_ROTACAO_MS) {
         throw naoAutorizado('Sessão expirada. Faça login novamente.')
       }
-      await cliente.query(
-        'UPDATE sessoes_refresh SET revogada_em = now() WHERE familia_id = $1 AND revogada_em IS NULL',
-        [sessao.familia_id],
-      )
+      if (esquemaNovo) {
+        const { rows: ativas } = await cliente.query(
+          `SELECT id FROM sessoes_refresh
+            WHERE familia_id = $1 AND revogada_em IS NULL AND expira_em > now()
+            FOR UPDATE`,
+          [sessao.familia_id],
+        )
+        if (ativas.length === 0) {
+          throw naoAutorizado('Sessão expirada. Faça login novamente.')
+        }
+        await cliente.query(
+          'UPDATE sessoes_refresh SET revogada_em = now() WHERE familia_id = $1 AND revogada_em IS NULL',
+          [sessao.familia_id],
+        )
+      } else {
+        // Esquema antigo: só tolera a corrida se ainda existe
+        // sessão ativa do admin (a que venceu a corrida). Após
+        // logout/troca de senha todas são revogadas e o 401 é
+        // definitivo, sem ressurreição.
+        const { rows: ativas } = await cliente.query(
+          `SELECT id FROM sessoes_refresh
+            WHERE administrador_id = $1 AND revogada_em IS NULL AND expira_em > now()
+            FOR UPDATE`,
+          [sessao.id],
+        )
+        if (ativas.length === 0) {
+          throw naoAutorizado('Sessão expirada. Faça login novamente.')
+        }
+      }
     } else {
       await cliente.query('UPDATE sessoes_refresh SET revogada_em = now() WHERE id = $1', [
         sessao.sessao_id,
@@ -202,16 +287,30 @@ export async function renovarSessao(refreshToken) {
 
 export async function logout(refreshToken) {
   if (!refreshToken) return
-  // Revoga a família inteira: nenhum token dela renova depois,
-  // nem dentro da tolerância de corrida.
-  await consultar(
-    `UPDATE sessoes_refresh SET revogada_em = now()
-      WHERE revogada_em IS NULL
-        AND familia_id = (
-          SELECT familia_id FROM sessoes_refresh WHERE token_hash = $1
-        )`,
-    [hashDoToken(refreshToken)],
-  )
+  if (await esquemaSessoesAtualizado()) {
+    // Revoga a família inteira: nenhum token dela renova depois,
+    // nem dentro da tolerância de corrida.
+    await consultar(
+      `UPDATE sessoes_refresh SET revogada_em = now()
+        WHERE revogada_em IS NULL
+          AND familia_id = (
+            SELECT familia_id FROM sessoes_refresh WHERE token_hash = $1
+          )`,
+      [hashDoToken(refreshToken)],
+    )
+  } else {
+    // Sem família (migration 004 pendente), revoga todas as
+    // sessões ativas do admin: senão a tolerância de corrida
+    // ressuscitaria a sessão logo após o logout.
+    await consultar(
+      `UPDATE sessoes_refresh SET revogada_em = now()
+        WHERE revogada_em IS NULL
+          AND administrador_id = (
+            SELECT administrador_id FROM sessoes_refresh WHERE token_hash = $1
+          )`,
+      [hashDoToken(refreshToken)],
+    )
+  }
 }
 
 const erroSenhaAtual = () =>
@@ -246,16 +345,25 @@ async function preservarSessaoAtual(cliente, administrador, refreshTokenAtual) {
   let expiraEm = expiracaoNovaSessao(false)
 
   if (refreshTokenAtual) {
+    const esquemaNovo = await esquemaSessoesAtualizado()
     const { rows } = await cliente.query(
-      `SELECT familia_id, persistente, expira_em FROM sessoes_refresh
-        WHERE token_hash = $1 AND administrador_id = $2
-          AND revogada_em IS NULL AND expira_em > now()
-        FOR UPDATE`,
+      esquemaNovo
+        ? `SELECT familia_id, persistente, expira_em FROM sessoes_refresh
+            WHERE token_hash = $1 AND administrador_id = $2
+              AND revogada_em IS NULL AND expira_em > now()
+            FOR UPDATE`
+        : `SELECT expira_em FROM sessoes_refresh
+            WHERE token_hash = $1 AND administrador_id = $2
+              AND revogada_em IS NULL AND expira_em > now()
+            FOR UPDATE`,
       [hashDoToken(refreshTokenAtual), administrador.id],
     )
     if (rows[0]) {
-      familiaId = rows[0].familia_id
-      persistente = rows[0].persistente
+      familiaId = rows[0].familia_id ?? familiaId
+      persistente =
+        rows[0].persistente ??
+        new Date(rows[0].expira_em).getTime() - Date.now() >
+          ambiente.SESSAO_CURTA_HORAS * 60 * 60 * 1000
       expiraEm = rows[0].expira_em
     }
   }

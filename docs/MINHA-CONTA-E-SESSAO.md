@@ -171,3 +171,61 @@ Formato esperado de `CORS_ORIGENS` no serviço da API:
 `https://<url-do-app>,https://<url-do-admin>` — URLs completas,
 separadas por vírgula, sem barra no final. Confira as URLs em
 Render → serviço do app/admin → URL pública de cada um.
+
+## Atualização 2026-12-13 (2) — sessão no banco + cookie seguro
+
+Arquitetura confirmada e reforçada, do jeito pedido: a sessão
+fica salva no servidor (tabela `sessoes_refresh` no banco, só o
+hash SHA-256 do token) e o navegador guarda apenas um cookie
+seguro `agenda_refresh` (`httpOnly`, `Secure`, `SameSite=None`,
+`Partitioned`, caminho `/api/admin/autenticacao`) com um
+identificador opaco e aleatório da sessão. A senha nunca é
+salva no navegador.
+
+Estado verificado nesta data: a branch
+`fix/minha-conta-e-sessao-persistente` continuava sem merge
+(`develop` em `615444b`, `main` em `3078663`, último PR o #10).
+Portanto o painel em produção ainda roda o código antigo, que
+desloga ao recarregar. Não é a correção falhando: ela ainda não
+foi mergeada nem deployada.
+
+Reforços novos nesta rodada:
+
+- se a migration `004` ainda não tiver rodado quando o backend
+  novo subir, a sessão funciona no esquema antigo do banco (com
+  aviso claro no log da API) em vez de quebrar com erro 500.
+  A migration continua recomendada e idempotente;
+- falha transitória (rede, API acordando no Render, erro 5xx)
+  nunca desloga: o painel continua tentando restaurar a sessão
+  com espera crescente, sem piscar a tela de login. Só o 401
+  definitivo (sessão inválida, expirada ou revogada) manda
+  para o login;
+- cache do service worker do painel subiu de versão, para o
+  deploy novo não ficar preso no JavaScript antigo;
+- teste de integração com banco isolado provou, com e sem a
+  migration 004: login com "salvar entrada", renovação no F5,
+  corrida entre abas, logout revogando de verdade e 401
+  definitivo depois do logout.
+
+### Passo exato para parar de deslogar em produção, nesta ordem
+
+1. Merge de `fix/minha-conta-e-sessao-persistente` na `develop`
+   e depois da `develop` na `main`, no seu fluxo.
+2. Migration no Supabase, do seu computador ou do shell do
+   Render: `cd backend && npm run migrar` (idempotente).
+3. No Render, serviço da API, conferir as variáveis:
+   - `CORS_ORIGENS=https://<url-do-app>,https://<url-do-admin>`
+     (URLs completas, vírgula, sem barra final);
+   - `NODE_ENV=production`;
+   - opcionais: `REFRESH_TOKEN_DIAS=30`,
+     `SESSAO_CURTA_HORAS=12` (já são os padrões).
+4. Deploy manual do backend e do painel admin.
+5. Teste: entrar com "Salvar entrada" marcado; F5 normal e
+   hard reset (Ctrl+Shift+R) continuam dentro; fechar e
+   reabrir o navegador entra automático.
+6. Conferência no navegador: DevTools (F12) → Application →
+   Cookies → domínio da API: deve existir o cookie
+   `agenda_refresh` com HttpOnly e Secure marcados e validade
+   de até 30 dias. Nos logs da API no Render, não deve aparecer
+   `[seguranca] Origin fora da allowlist` nem o aviso de
+   migration 004 pendente depois do passo 2.
