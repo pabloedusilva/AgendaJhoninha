@@ -76,11 +76,32 @@ async function criarBackup() {
     }
     fs.mkdirSync(tempDir, { recursive: true })
     
-    // 2. Executar pg_dump
+    // 2. Resolver host para IPv4 e reconstruir URL
+    log('Resolvendo hostname para IPv4...')
+    const urlObj = new URL(config.databaseUrl)
+    const hostname = urlObj.hostname
+    
+    // Usar getent para forçar resolução IPv4
+    let ipv4Address
+    try {
+      const getentResult = execSync(`getent ahostsv4 ${hostname} | head -n1 | awk '{print $1}'`, { encoding: 'utf8' })
+      ipv4Address = getentResult.trim()
+      if (!ipv4Address) {
+        throw new Error('Nenhum endereço IPv4 encontrado')
+      }
+      log(`Resolvido ${hostname} -> ${ipv4Address}`)
+    } catch (err) {
+      erro('Falha ao resolver hostname para IPv4', err)
+    }
+    
+    // Reconstruir URL com IP ao invés de hostname
+    urlObj.hostname = ipv4Address
+    const databaseUrlWithIp = urlObj.toString()
+    
+    // 3. Executar pg_dump
     log('Executando pg_dump...')
-    // Configurar para usar IPv4 no pg_dump
     const env = { ...process.env, PGCLIENTENCODING: 'UTF8' }
-    const pgDumpCmd = `pg_dump "${config.databaseUrl}" --format=custom --no-owner --no-acl --file="${dumpPath}"`
+    const pgDumpCmd = `pg_dump "${databaseUrlWithIp}" --format=custom --no-owner --no-acl --file="${dumpPath}"`
     execSync(pgDumpCmd, { stdio: 'inherit', env })
     
     const dumpSize = fs.statSync(dumpPath).size
