@@ -50,7 +50,7 @@ export default function BookingsList() {
   })
 
   useEffect(() => {
-    document.title = 'AgendaJhoninha - Dashboard | Agendamentos'
+    document.title = 'AgendaJhoninha - Dashboard'
   }, [])
 
   const loadBookings = useCallback(async () => {

@@ -23,7 +23,7 @@ export default function DashboardHome() {
   const [now, setNow] = useState(new Date())
 
   useEffect(() => {
-    document.title = 'AgendaJhoninha - Dashboard | Home'
+    document.title = 'AgendaJhoninha - Dashboard'
   }, [])
 
   const loadDashboardData = useCallback(async () => {
