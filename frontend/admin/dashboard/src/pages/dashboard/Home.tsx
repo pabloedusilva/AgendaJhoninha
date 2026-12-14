@@ -1,6 +1,7 @@
 import { useEffect, useState, useMemo, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import CurrentBookingHighlight from '@/components/bookings/CurrentBookingHighlight'
+import { selecionarAgendamentoEmAndamento } from '../../utils/agendamentoEmAndamento'
 import type { Booking } from '@barber/types/bookings'
 import {
   hojeLocal,
@@ -32,7 +33,9 @@ export default function DashboardHome() {
       const [stats, barbeiros, agendamentosHoje] = await Promise.all([
         obterEstatisticas(),
         listarBarbeiros(),
-        listarAgendamentos({ data: hojeLocal(), status: 'confirmado', limite: 500 }),
+        // Sem filtro de status: a regra de "em andamento" precisa
+        // enxergar cancelados/faltas/concluídos para achar o próximo válido.
+        listarAgendamentos({ data: hojeLocal(), limite: 500 }),
       ])
       setEstatisticas(stats)
       setTotalBarbeiros(barbeiros.filter((b) => b.ativo).length)
@@ -56,20 +59,11 @@ export default function DashboardHome() {
     return () => clearInterval(timer)
   }, [])
 
-  // Próximo agendamento confirmado de hoje
-  const currentBooking = useMemo(() => {
-    const currentTime = now.getHours() * 60 + now.getMinutes()
-    const scheduled = bookings
-      .filter((b) => b.status === 'scheduled')
-      .map((b) => {
-        const [hours, minutes] = b.time.split(':').map(Number)
-        return { ...b, minutesFromNow: hours * 60 + minutes - currentTime }
-      })
-      .filter((b) => b.minutesFromNow >= 0)
-      .sort((a, b) => a.minutesFromNow - b.minutesFromNow)
-
-    return scheduled.length > 0 ? scheduled[0] : null
-  }, [bookings, now])
+  // Em andamento: do início do atendimento até o próximo começar
+  const currentBooking = useMemo(
+    () => selecionarAgendamentoEmAndamento(bookings, now),
+    [bookings, now],
+  )
 
   if (isLoading) {
     return (

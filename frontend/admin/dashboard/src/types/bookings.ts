@@ -12,6 +12,8 @@ export interface Booking {
   serviceName: string
   date: string // AAAA-MM-DD
   time: string // HH:MM
+  startsAt?: string // ISO, início do atendimento (inicio da API)
+  endsAt?: string // ISO, fim programado do serviço (fim da API)
   price: number // em reais (a API trabalha em centavos)
   status: 'scheduled' | 'completed' | 'cancelled' | 'no_show'
   notes?: string
