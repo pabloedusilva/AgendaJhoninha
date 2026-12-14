@@ -1,14 +1,14 @@
 # ============================================
-# Agenda Jhoninha - Deploy no Render
+# AgendaJhoninha - Deploy no Render
 # Três serviços independentes:
-#   1. agenda-jhoninha-api    (backend Node.js)
-#   2. agenda-jhoninha-app    (app público do cliente)
-#   3. agenda-jhoninha-admin  (painel do administrador)
+#   1. agenda-jhoninha-api    (AgendaJhoninha - API)
+#   2. agenda-jhoninha-app    (AgendaJhoninha - App - Frontend)
+#   3. agenda-jhoninha-admin  (AgendaJhoninha - Dashboard - frontend)
 # As variáveis marcadas com sync: false são preenchidas
 # manualmente no painel do Render (nunca vão para o Git).
 # ============================================
 services:
-  # --- Backend (API) ---
+  # --- AgendaJhoninha - API ---
   - type: web
     name: agenda-jhoninha-api
     runtime: node
@@ -44,7 +44,7 @@ services:
       - key: VAPID_SUBJECT
         sync: false # ex.: mailto:contato@seudominio.com.br
 
-  # --- App público do cliente ---
+  # --- AgendaJhoninha - App - Frontend ---
   - type: web
     name: agenda-jhoninha-app
     runtime: static
@@ -72,7 +72,7 @@ services:
         name: Cache-Control
         value: public, max-age=31536000, immutable
 
-  # --- Painel do administrador ---
+  # --- AgendaJhoninha - Dashboard - frontend ---
   - type: web
     name: agenda-jhoninha-admin
     runtime: static

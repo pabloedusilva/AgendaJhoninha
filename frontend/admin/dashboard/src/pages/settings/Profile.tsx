@@ -227,7 +227,7 @@ export default function Profile() {
   const [isTogglingNotifications, setIsTogglingNotifications] = useState(false)
 
   useEffect(() => {
-    document.title = 'Agenda Jhoninha | Perfil da Barbearia';
+    document.title = 'AgendaJhoninha - Dashboard | Perfil da Barbearia';
     loadProfile()
     calculateCacheSize()
     checkNotificationPermission()

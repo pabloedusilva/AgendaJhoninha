@@ -8,7 +8,7 @@ import { ambiente } from './config/ambiente.js'
 import { pool } from './database/conexao.js'
 
 const servidor = criarApp().listen(ambiente.PORT, () => {
-  console.log(`Agenda Jhoninha API ouvindo na porta ${ambiente.PORT} (${ambiente.NODE_ENV}).`)
+  console.log(`AgendaJhoninha - API ouvindo na porta ${ambiente.PORT} (${ambiente.NODE_ENV}).`)
   // Aviso de configuração que quebra a sessão persistente: em
   // produção, CORS_ORIGENS precisa conter as URLs reais do app e
   // do admin; só localhost significa variável não preenchida.

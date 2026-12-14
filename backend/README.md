@@ -1,4 +1,4 @@
-# Backend — Agenda Jhoninha
+# AgendaJhoninha - API
 
 API Node.js (Express) com PostgreSQL (Supabase). Veja o README da raiz para
 a visão geral, desenvolvimento local e deploy.

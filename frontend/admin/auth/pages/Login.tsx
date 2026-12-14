@@ -7,7 +7,7 @@ export default function Login() {
   const { administrador, carregando } = useAuth()
 
   useEffect(() => {
-    document.title = 'Login';
+    document.title = 'AgendaJhoninha - Dashboard';
   }, []);
 
   // Sessão restaurada pelo cookie: não precisa passar pelo login.

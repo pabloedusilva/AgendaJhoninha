@@ -1,5 +1,6 @@
 {
-  "name": "jhoninha-do-corte-agendamentos",
+  "name": "agendajhoninha-app-frontend",
+  "description": "AgendaJhoninha - App - Frontend",
   "version": "1.0.0",
   "private": true,
   "type": "module",
