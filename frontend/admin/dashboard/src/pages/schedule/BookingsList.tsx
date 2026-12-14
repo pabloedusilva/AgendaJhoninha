@@ -5,6 +5,7 @@ import type { Booking } from '@barber/types/bookings'
 import CurrentBookingHighlight from '@/components/bookings/CurrentBookingHighlight'
 import { useNotification } from '../../contexts/NotificationContext'
 import { formatPhone } from '../../utils/format'
+import { selecionarAgendamentoEmAndamento } from '../../utils/agendamentoEmAndamento'
 import {
   alterarStatusAgendamento,
   criarAgendamento,
@@ -93,23 +94,18 @@ export default function BookingsList() {
     return stats
   }, [bookings])
 
-  // Agendamento em andamento (próximo confirmado de hoje)
+  // Relógio para a troca de "em andamento" acontecer sem recarregar
+  const [agora, setAgora] = useState(() => new Date())
+  useEffect(() => {
+    const timer = setInterval(() => setAgora(new Date()), 10000)
+    return () => clearInterval(timer)
+  }, [])
+
+  // Em andamento: do início do atendimento até o próximo começar
   const currentBooking = useMemo(() => {
     if (dataSelecionada !== hojeLocal()) return null
-    const now = new Date()
-    const currentTime = now.getHours() * 60 + now.getMinutes()
-
-    const scheduled = bookings
-      .filter((b) => b.status === 'scheduled')
-      .map((b) => {
-        const [hours, minutes] = b.time.split(':').map(Number)
-        return { ...b, minutesFromNow: hours * 60 + minutes - currentTime }
-      })
-      .filter((b) => b.minutesFromNow >= 0)
-      .sort((a, b) => a.minutesFromNow - b.minutesFromNow)
-
-    return scheduled.length > 0 ? scheduled[0] : null
-  }, [bookings, dataSelecionada])
+    return selecionarAgendamentoEmAndamento(bookings, agora)
+  }, [bookings, dataSelecionada, agora])
 
   const aplicarAtualizacao = useCallback((atualizado: Booking) => {
     setBookings((prev) => prev.map((b) => (b.id === atualizado.id ? atualizado : b)))

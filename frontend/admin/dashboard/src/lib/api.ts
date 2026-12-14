@@ -669,6 +669,8 @@ export function paraBookingUi(agendamento: AgendamentoApi): Booking {
     serviceName: agendamento.servicoNome,
     date: agendamento.data,
     time: agendamento.hora,
+    startsAt: agendamento.inicio,
+    endsAt: agendamento.fim,
     price: agendamento.precoCentavos / 100,
     status: STATUS_PARA_UI[agendamento.status],
     notes: agendamento.observacoes,
