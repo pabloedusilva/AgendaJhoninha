@@ -269,7 +269,29 @@ export default function HomePage() {
                   ))
               )}
               {loja?.endereco && (
-                <p className="text-text/70 pt-2 border-t border-border">{loja.endereco}</p>
+                <a
+                  href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(loja.endereco)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-2 pt-2 border-t border-border text-text/70 hover:text-gold transition-colors group"
+                  aria-label="Abrir endereço no Google Maps"
+                >
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className="w-4 h-4 flex-shrink-0 text-text/50 group-hover:text-gold transition-colors"
+                    aria-hidden="true"
+                  >
+                    <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+                    <circle cx="12" cy="10" r="3" />
+                  </svg>
+                  <span className="text-sm">{loja.endereco}</span>
+                </a>
               )}
             </div>
           )}
