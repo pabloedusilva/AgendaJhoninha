@@ -417,6 +417,46 @@ function enfileirar(tarefa) {
  * Ponto de entrada dos eventos de agendamento. Não lança erro e não
  * bloqueia quem chama: só enfileira os envios devidos.
  */
+/**
+ * Push equivalente a uma notificação interna do painel: mesmo título
+ * e mesma mensagem que aparecem no sino do administrador. É o outro
+ * lado do fluxo unificado — quem cria a notificação interna não
+ * chama push separado, e o dedupe pelo id dela impede duplicidade
+ * com qualquer outro disparo do mesmo fato.
+ */
+export function notificarPushAdmin({ id, titulo, mensagem, agendamentoId }) {
+  try {
+    if (!garantirVapid()) return { enfileiradas: 0, configurado: false }
+    if (!registrarEventoSeNovo(`notificacao-admin:${id}`)) {
+      return { enfileiradas: 0, configurado: true }
+    }
+    const notificacao = {
+      evento: 'notificacao_admin',
+      destino: 'admin',
+      titulo,
+      corpo: mensagem,
+      icone: '/assets/images/logos/logo.png',
+      badge: '/assets/images/logos/logo.png',
+      tag: `agenda-jhoninha:notificacao:${id}`,
+      // Destino interno fixo, nunca URL vinda do cliente.
+      url: agendamentoId ? `/#/agendamentos/${agendamentoId}` : '/#/',
+      agendamentoId: agendamentoId ?? id,
+      urgencia: 'high',
+      ttlSegundos: 24 * 60 * 60,
+    }
+    enfileirar(async () => {
+      const inscricoes = await buscarInscricoes(notificacao, {})
+      if (inscricoes.length > 0) {
+        await enviarParaInscricoes(inscricoes, notificacao)
+      }
+    })
+    return { enfileiradas: 1, configurado: true }
+  } catch (erro) {
+    console.error('Falha ao enfileirar push do administrador:', erro?.message)
+    return { enfileiradas: 0, configurado: pushConfigurado() }
+  }
+}
+
 export function notificarEventoAgendamento(evento, agendamento, opcoes = {}) {
   try {
     if (!garantirVapid()) return { enfileiradas: 0, configurado: false }

@@ -9,7 +9,13 @@ import {
   useState,
 } from 'react'
 import type { AppNotification } from '../types'
-import { buscarNotificacoes, marcarComoLida, marcarTodasComoLidas } from '../services/notifications.api'
+import {
+  buscarNotificacoes,
+  marcarComoLida,
+  marcarTodasComoLidas,
+  removerNotificacao,
+  removerTodasNotificacoes,
+} from '../services/notifications.api'
 import { mensagemDeErro } from '@barber/lib/api'
 import { useAuth } from '@barber/app/providers/AuthProvider'
 
@@ -22,6 +28,10 @@ type NotificationsContextValue = {
   refresh: () => Promise<void>
   markRead: (id: string) => Promise<void>
   markAllRead: () => Promise<void>
+  /** Remove uma do modal (arrastar para o lado), sem apagar do banco. */
+  remove: (id: string) => Promise<void>
+  /** Remove todas do modal de uma vez, sem apagar do banco. */
+  removeAll: () => Promise<void>
 }
 
 const NotificationsContext = createContext<NotificationsContextValue | null>(null)
@@ -106,6 +116,30 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     }
   }, [notifications, refresh])
 
+  const remove = useCallback(
+    async (id: string) => {
+      // Some do modal na hora (badge junto); se a API falhar, volta.
+      setNotifications((prev) => prev.filter((n) => n.id !== id))
+      try {
+        await removerNotificacao(id)
+      } catch {
+        refresh()
+      }
+    },
+    [refresh],
+  )
+
+  const removeAll = useCallback(async () => {
+    if (notifications.length === 0) return
+    setNotifications([])
+    try {
+      // Uma única chamada limpa o modal no servidor.
+      await removerTodasNotificacoes()
+    } catch {
+      refresh()
+    }
+  }, [notifications, refresh])
+
   const value = useMemo<NotificationsContextValue>(
     () => ({
       notifications,
@@ -115,8 +149,10 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       refresh,
       markRead,
       markAllRead,
+      remove,
+      removeAll,
     }),
-    [notifications, isLoading, error, refresh, markRead, markAllRead],
+    [notifications, isLoading, error, refresh, markRead, markAllRead, remove, removeAll],
   )
 
   return <NotificationsContext.Provider value={value}>{children}</NotificationsContext.Provider>

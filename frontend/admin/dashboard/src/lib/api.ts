@@ -640,6 +640,16 @@ export async function marcarTodasNotificacoesLidas(): Promise<void> {
   await requisicao<void>('/api/admin/notificacoes/lidas', { metodo: 'PATCH' })
 }
 
+/** Remove uma do modal (arrastar para o lado): oculta, não apaga do banco. */
+export async function ocultarNotificacao(id: string): Promise<void> {
+  await requisicao<void>(`/api/admin/notificacoes/${id}/ocultada`, { metodo: 'PATCH' })
+}
+
+/** "Remover todas": limpa o modal inteiro numa única chamada. */
+export async function ocultarTodasNotificacoes(): Promise<void> {
+  await requisicao<void>('/api/admin/notificacoes/ocultadas', { metodo: 'PATCH' })
+}
+
 export async function obterEstatisticas(): Promise<EstatisticasApi> {
   const { estatisticas } = await requisicao<{ estatisticas: EstatisticasApi }>(
     '/api/admin/estatisticas',
