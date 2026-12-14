@@ -13,6 +13,7 @@
  *   expostos como ErroApi com a mensagem pronta para exibição.
  */
 import type { Booking } from '../types/bookings'
+import { notificarFalhaDeRede } from './saudeBackend'
 
 const BASE_API = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '')
 
@@ -241,6 +242,9 @@ async function executar<T>(caminho: string, opcoes: OpcoesRequisicao): Promise<T
       body: opcoes.corpo !== undefined ? JSON.stringify(opcoes.corpo) : undefined,
     })
   } catch {
+    // Backend caiu durante o uso: a tela de carregamento
+    // reaparece imediatamente e volta a consultar /health.
+    notificarFalhaDeRede()
     throw new ErroApi(
       0,
       'rede',
@@ -253,6 +257,7 @@ async function executar<T>(caminho: string, opcoes: OpcoesRequisicao): Promise<T
   const dados: unknown = await resposta.json().catch(() => null)
 
   if (!resposta.ok) {
+    if (resposta.status >= 502) notificarFalhaDeRede()
     const erro = (dados as { erro?: { codigo?: string; mensagem?: string } } | null)?.erro
     throw new ErroApi(
       resposta.status,

@@ -53,7 +53,23 @@ export const limiteGlobal = rateLimit({
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   message: respostaLimite,
-  skip: (requisicao) => requisicao.path === '/api/saude',
+  // As rotas de saúde têm limite próprio (limiteSaude): a tela de
+  // carregamento tenta de novo a cada 3s enquanto o backend acorda
+  // e não pode consumir o orçamento das rotas de verdade.
+  skip: (requisicao) =>
+    ['/health', '/api/health', '/api/saude'].includes(requisicao.path),
+})
+
+// Saúde pública (/health): teto alto para polling e novas
+// tentativas legítimas, mas finito contra abuso de um único IP.
+// A resposta é mínima e a checagem do banco é cacheada, então o
+// custo por requisição é praticamente zero.
+export const limiteSaude = rateLimit({
+  windowMs: 60_000,
+  limit: 600,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: respostaLimite,
 })
 
 export const limiteLogin = rateLimit({
