@@ -36,10 +36,7 @@ import {
   listarBarbeiros,
   listarBloqueios,
   listarFuncionamento,
-  listarNotificacoes,
   listarServicos,
-  marcarNotificacaoLida,
-  marcarTodasNotificacoesLidas,
   obterPerfil,
   removerBloqueio,
 } from '../modulos/catalogo/catalogo.servico.js'
@@ -49,6 +46,13 @@ import {
   criarAgendamento,
   listarAgendamentosAdmin,
 } from '../modulos/agendamentos/agendamentos.servico.js'
+import {
+  listarNotificacoes,
+  marcarNotificacaoLida,
+  marcarTodasNotificacoesLidas,
+  ocultarNotificacao,
+  ocultarTodasNotificacoes,
+} from '../modulos/notificacoes/notificacoes.servico.js'
 import {
   dataLocal,
   esquemaAtualizarBarbeiro,
@@ -353,6 +357,23 @@ rotasAdmin.patch(
   '/notificacoes/lidas',
   assincrono(async (_requisicao, resposta) => {
     resposta.json({ marcadas: await marcarTodasNotificacoesLidas() })
+  }),
+)
+
+// Remover do modal não apaga do banco: só oculta da exibição
+// (arrastar para o lado = uma; "remover todas" = todas de uma vez).
+rotasAdmin.patch(
+  '/notificacoes/ocultadas',
+  assincrono(async (_requisicao, resposta) => {
+    resposta.json({ removidas: await ocultarTodasNotificacoes() })
+  }),
+)
+
+rotasAdmin.patch(
+  '/notificacoes/:id/ocultada',
+  assincrono(async (requisicao, resposta) => {
+    await ocultarNotificacao(uuid.parse(requisicao.params.id))
+    resposta.status(204).end()
   }),
 )
 

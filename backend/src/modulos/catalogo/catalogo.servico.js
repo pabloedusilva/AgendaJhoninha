@@ -1,6 +1,7 @@
 /**
  * Catálogo público e administração de barbeiros, serviços,
- * horários de funcionamento, bloqueios, perfil e notificações.
+ * horários de funcionamento, bloqueios e perfil.
+ * (Notificações do painel vivem em modulos/notificacoes.)
  */
 import { consultar, comTransacao } from '../../database/conexao.js'
 import { dataLocalDe, diaDaSemanaLocal, horaLocalDe, localParaUtc } from '../../utilitarios/datas.js'
@@ -317,34 +318,6 @@ export async function resumoPublico() {
     horarios,
   }
   return perfilPublico
-}
-
-export async function listarNotificacoes(limite = 50) {
-  const { rows } = await consultar(
-    `SELECT id, tipo, titulo, mensagem, agendamento_id, lida, criado_em
-       FROM notificacoes ORDER BY criado_em DESC LIMIT $1`,
-    [limite],
-  )
-  return rows.map((linha) => ({
-    id: linha.id,
-    tipo: linha.tipo,
-    titulo: linha.titulo,
-    mensagem: linha.mensagem,
-    agendamentoId: linha.agendamento_id ?? undefined,
-    lida: linha.lida,
-    criadoEm: new Date(linha.criado_em).toISOString(),
-  }))
-}
-
-/** Marca todas as não lidas de uma vez: uma consulta, não N simultâneas. */
-export async function marcarTodasNotificacoesLidas() {
-  const { rowCount } = await consultar('UPDATE notificacoes SET lida = TRUE WHERE lida = FALSE')
-  return rowCount
-}
-
-export async function marcarNotificacaoLida(id) {
-  const { rowCount } = await consultar('UPDATE notificacoes SET lida = TRUE WHERE id = $1', [id])
-  if (rowCount === 0) throw naoEncontrado('Notificação')
 }
 
 export async function estatisticas() {

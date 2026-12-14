@@ -15,6 +15,10 @@ import {
   notificarEventoAgendamento,
   vincularInscricoesAoCliente,
 } from '../notificacoes-push/notificacoes-push.servico.js'
+import {
+  criarNotificacaoAdmin,
+  dispararPushDaNotificacao,
+} from '../notificacoes/notificacoes.servico.js'
 
 const ANTECEDENCIA_MINIMA_MINUTOS = 30
 const ANTECEDENCIA_MAXIMA_DIAS = 60
@@ -64,6 +68,7 @@ export async function criarAgendamento({ barbeiroId, servicoId, data, hora, clie
   }
   const { servico } = await buscarBarbeiroEServicoAtivos(barbeiroId, servicoId)
 
+  let notificacaoAdmin = null
   const agendamento = await comTransacao(async (cliente) => {
     const validacao = await validarIntervaloAgendavel(cliente, {
       barbeiroId,
@@ -92,13 +97,16 @@ export async function criarAgendamento({ barbeiroId, servicoId, data, hora, clie
        RETURNING id`,
       [barbeiroId, servicoId, clientes[0].id, validacao.inicio, validacao.fim, servico.preco_centavos, observacoes ?? null],
     )
-    await cliente.query(
-      `INSERT INTO notificacoes (tipo, titulo, mensagem, agendamento_id)
-       VALUES ('novo_agendamento', 'Novo agendamento', $1, $2)`,
-      [
-        `${clienteNome} agendou ${servico.nome} para ${data.split('-').reverse().join('/')} às ${hora}.`,
-        rows[0].id,
-      ],
+    // Notificação do sino do painel, na mesma transação. O push
+    // equivalente sai depois do commit (fluxo unificado).
+    notificacaoAdmin = await criarNotificacaoAdmin(
+      {
+        tipo: 'novo_agendamento',
+        titulo: 'Novo agendamento 💈',
+        mensagem: `${clienteNome} agendou ${servico.nome} para ${data.split('-').reverse().join('/')} às ${hora}.`,
+        agendamentoId: rows[0].id,
+      },
+      { executor: (sql, parametros) => cliente.query(sql, parametros), dispararPush: false },
     )
     const { rows: completos } = await cliente.query(`${SELECAO_AGENDAMENTO} WHERE a.id = $1`, [rows[0].id])
     return formatarAgendamento(completos[0])
@@ -110,7 +118,13 @@ export async function criarAgendamento({ barbeiroId, servicoId, data, hora, clie
   // Push fora da transação e sem bloquear a resposta: confirmação
   // para o cliente e aviso de novo agendamento para o barbeiro.
   vincularInscricoesAoCliente(clienteTelefone).catch(() => {})
-  notificarEventoAgendamento('agendamento_criado', agendamento, { origem })
+  // Push do cliente (confirmação) pelo evento; push do administrador
+  // nasce da notificação interna, só quando quem agendou foi o
+  // cliente — o admin não precisa ser avisado do próprio ato.
+  notificarEventoAgendamento('agendamento_criado', agendamento)
+  if (origem === 'cliente' && notificacaoAdmin) {
+    dispararPushDaNotificacao(notificacaoAdmin)
+  }
   return agendamento
 }
 
@@ -168,15 +182,17 @@ export async function cancelarAgendamentoDoCliente(id, telefone) {
     [id],
   )
   if (atualizados.length === 0) throw conflito('Este agendamento já foi alterado. Atualize a página.')
-  await consultar(
-    `INSERT INTO notificacoes (tipo, titulo, mensagem, agendamento_id)
-     VALUES ('cancelamento', 'Agendamento cancelado', $1, $2)`,
-    [`${agendamento.cliente_nome} cancelou ${agendamento.servico_nome}.`, id],
-  )
+  // Notificação interna + push equivalente ao administrador, num
+  // fluxo só (sem disparo separado que duplicaria o aviso).
+  await criarNotificacaoAdmin({
+    tipo: 'cancelamento',
+    titulo: 'Agendamento cancelado',
+    mensagem: `${agendamento.cliente_nome} cancelou ${agendamento.servico_nome}.`,
+    agendamentoId: id,
+  })
   const { rows: completos } = await consultar(`${SELECAO_AGENDAMENTO} WHERE a.id = $1`, [id])
   const cancelado = formatarAgendamento(completos[0])
   invalidarCacheDisponibilidade()
-  notificarEventoAgendamento('agendamento_cancelado_pelo_cliente', cancelado)
   return cancelado
 }
 

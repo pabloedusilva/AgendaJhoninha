@@ -9,7 +9,7 @@ type Props = {
 }
 
 export default function NotificationsPanel({ isOpen, onClose }: Props) {
-  const { notifications, count, isLoading, error, refresh, markRead, markAllRead } =
+  const { notifications, count, isLoading, error, refresh, markAllRead, remove, removeAll } =
     useNotifications()
 
   const drawerRef = useRef<HTMLDivElement>(null)
@@ -119,6 +119,11 @@ export default function NotificationsPanel({ isOpen, onClose }: Props) {
                   Marcar lidas
                 </button>
               )}
+              {notifications.length > 0 && (
+                <button type="button" className="btn btn-outline !px-3 !py-2 text-xs" onClick={removeAll}>
+                  Remover todas
+                </button>
+              )}
 
               <button onClick={onClose} className="drawer-close" aria-label="Fechar">
                 <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -153,7 +158,7 @@ export default function NotificationsPanel({ isOpen, onClose }: Props) {
               ) : (
                 <div className="grid gap-3">
                   {notifications.map((n) => (
-                    <NotificationSwipeItem key={n.id} item={n} onRemove={markRead} />
+                    <NotificationSwipeItem key={n.id} item={n} onRemove={remove} />
                   ))}
                 </div>
               )}
@@ -188,6 +193,11 @@ export default function NotificationsPanel({ isOpen, onClose }: Props) {
                 {count > 0 && (
                   <button type="button" className="btn btn-outline !px-3 !py-2 text-xs" onClick={markAllRead}>
                     Marcar lidas
+                  </button>
+                )}
+                {notifications.length > 0 && (
+                  <button type="button" className="btn btn-outline !px-3 !py-2 text-xs" onClick={removeAll}>
+                    Remover todas
                   </button>
                 )}
                 <button
@@ -228,7 +238,7 @@ export default function NotificationsPanel({ isOpen, onClose }: Props) {
                 <div className="max-h-[520px] overflow-y-auto scroll-container scrollbar-modern pr-1">
                   <div className="grid gap-3">
                     {notifications.map((n) => (
-                      <NotificationSwipeItem key={n.id} item={n} onRemove={markRead} />
+                      <NotificationSwipeItem key={n.id} item={n} onRemove={remove} />
                     ))}
                   </div>
                 </div>
