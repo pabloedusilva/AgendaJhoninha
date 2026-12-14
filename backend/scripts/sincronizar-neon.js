@@ -129,7 +129,32 @@ async function sincronizarNeon() {
     
     let totalRegistros = 0
     
-    for (const tabela of tabelasSupabaseList) {
+    // IMPORTANTE: Ordem de sincronização respeitando foreign keys
+    // 1. Tabelas sem dependências (tabelas pai)
+    // 2. Tabelas com foreign keys (tabelas filhas)
+    const ordemSincronizacao = [
+      // Sem dependências
+      '_migrations',
+      'administradores',
+      'barbeiros',
+      'clientes',
+      'servicos',
+      'configuracoes',
+      // Com foreign keys (dependem das anteriores)
+      'horarios_funcionamento',  // FK: barbeiro_id -> barbeiros
+      'bloqueios',               // FK: barbeiro_id -> barbeiros
+      'agendamentos',            // FK: barbeiro_id, cliente_id, servico_id
+      'notificacoes',            // FK: agendamento_id -> agendamentos
+      'inscricoes_push',         // FK: administrador_id, cliente_id
+      'sessoes_refresh',         // FK: administrador_id -> administradores
+    ]
+    
+    // Sincronizar apenas tabelas que existem em ambos os bancos
+    const tabelasParaSincronizar = ordemSincronizacao.filter(t => 
+      tabelasSupabaseList.includes(t) && tabelasNeonList.includes(t)
+    )
+    
+    for (const tabela of tabelasParaSincronizar) {
       try {
         // Verificar se tabela existe no Neon
         if (!tabelasNeonList.includes(tabela) && !tabelasFaltantes.includes(tabela)) {
@@ -197,22 +222,32 @@ async function sincronizarNeon() {
             
             // Verificar se tabela tem coluna 'id'
             const temId = await clientSupabase.query(`
-              SELECT column_name 
+              SELECT column_name, data_type
               FROM information_schema.columns 
               WHERE table_name = $1 AND column_name = 'id'
             `, [tabela])
             
-            // Sincronizar apenas novos
+            // Sincronizar apenas registros que não existem no Neon
             let dados
             if (temId.rows.length > 0) {
-              // Tabela tem ID: usar ORDER BY id DESC
-              dados = await clientSupabase.query(
-                `SELECT * FROM "${tabela}" ORDER BY id DESC LIMIT $1`,
-                [diff]
-              )
+              // Obter IDs que JÁ existem no Neon
+              const idsNeonResult = await clientNeon.query(`SELECT id FROM "${tabela}"`)
+              const idsNeon = idsNeonResult.rows.map(r => r.id)
+              
+              if (idsNeon.length === 0) {
+                // Neon vazio: copiar tudo
+                dados = await clientSupabase.query(`SELECT * FROM "${tabela}"`)
+              } else {
+                // Buscar do Supabase apenas IDs que NÃO existem no Neon
+                // Usar NOT IN com array de UUIDs
+                const placeholders = idsNeon.map((_, i) => `$${i + 1}`).join(', ')
+                dados = await clientSupabase.query(
+                  `SELECT * FROM "${tabela}" WHERE id NOT IN (${placeholders})`,
+                  idsNeon
+                )
+              }
             } else {
-              // Tabela sem ID: comparar por chave primária ou buscar todos novos
-              // Para _migrations, comparar por 'nome'
+              // Tabela sem coluna 'id': usar outra estratégia
               if (tabela === '_migrations') {
                 const nomesNeon = await clientNeon.query(`SELECT nome FROM "_migrations"`)
                 const nomesExistentes = nomesNeon.rows.map(r => r.nome)
@@ -221,8 +256,8 @@ async function sincronizarNeon() {
                   rows: todosSupabase.rows.filter(r => !nomesExistentes.includes(r.nome))
                 }
               } else {
-                // Outras tabelas sem ID: sincronização completa
-                dados = await clientSupabase.query(`SELECT * FROM "${tabela}" LIMIT $1`, [diff])
+                // Outras tabelas sem ID: copiar todos
+                dados = await clientSupabase.query(`SELECT * FROM "${tabela}"`)
               }
             }
             
