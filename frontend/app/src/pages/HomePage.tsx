@@ -273,7 +273,7 @@ export default function HomePage() {
                   href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(loja.endereco)}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex items-center gap-2 pt-2 border-t border-border text-text/70 hover:text-gold transition-colors group"
+                  className="flex items-center justify-center gap-2 pt-3 mt-1 border-t border-border text-text/70 hover:text-gold transition-colors group"
                   aria-label="Abrir endereço no Google Maps"
                 >
                   <svg
@@ -290,7 +290,9 @@ export default function HomePage() {
                     <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
                     <circle cx="12" cy="10" r="3" />
                   </svg>
-                  <span className="text-sm">{loja.endereco}</span>
+                  <span className="text-sm underline decoration-text/30 group-hover:decoration-gold transition-colors">
+                    {loja.endereco}
+                  </span>
                 </a>
               )}
             </div>
