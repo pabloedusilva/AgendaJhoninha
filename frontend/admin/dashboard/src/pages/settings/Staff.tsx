@@ -63,7 +63,7 @@ export default function Staff() {
   }, [])
 
   useEffect(() => {
-    document.title = 'AgendaJhoninha - Dashboard | Profissionais'
+    document.title = 'AgendaJhoninha - Dashboard'
     loadProfessionals()
   }, [loadProfessionals])
 

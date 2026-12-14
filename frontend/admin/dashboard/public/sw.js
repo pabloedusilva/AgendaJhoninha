@@ -1,13 +1,15 @@
 // Service Worker - Barber App
-// v5: limpa o cache do build anterior no deploy da sessão
-// persistente, para o painel não rodar JavaScript antigo.
-const CACHE_NAME = 'barber-app-v5'
+// v6: limpa o cache anterior para o manifesto e os ícones do PWA
+// (nome e logo na tela de início) atualizarem no aparelho.
+const CACHE_NAME = 'barber-app-v6'
 
 const ESSENTIAL_ASSETS = [
   '/',
   '/index.html',
   '/manifest.json',
-  '/assets/images/logos/logo.png'
+  '/favicon/icon-192.png',
+  '/favicon/icon-512.png',
+  '/favicon/icon-maskable-512.png'
 ]
 
 self.addEventListener('install', (event) => {
@@ -87,7 +89,7 @@ self.addEventListener('message', (event) => {
 // Notificações push (Web Push) do administrador
 // ---------------------------------------------------------------------
 
-const ICONE_PADRAO = '/assets/images/logos/logo.png'
+const ICONE_PADRAO = '/favicon/icon-192.png'
 
 self.addEventListener('push', (event) => {
   let dados = {}

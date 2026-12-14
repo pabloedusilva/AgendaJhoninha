@@ -40,7 +40,7 @@ export default function History() {
   }, [])
 
   useEffect(() => {
-    document.title = 'AgendaJhoninha - Dashboard | Histórico de Agendamentos'
+    document.title = 'AgendaJhoninha - Dashboard'
     loadHistory()
   }, [loadHistory])
 

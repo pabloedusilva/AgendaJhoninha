@@ -309,3 +309,7 @@ ui-debug.log
 # - /frontend/app/public/
 # - /frontend/admin/dashboard/public/
 # - All images, icons, and favicons in public folders
+
+# Ícones do PWA gerados no build a partir da logo (scripts/gerar-icones-pwa.mjs)
+frontend/app/public/favicon/icon-*.png
+frontend/admin/dashboard/public/favicon/icon-*.png

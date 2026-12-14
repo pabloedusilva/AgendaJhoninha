@@ -37,7 +37,7 @@ export default function BookingDetails() {
   }, [id])
 
   useEffect(() => {
-    document.title = 'AgendaJhoninha - Dashboard | Detalhes do Agendamento'
+    document.title = 'AgendaJhoninha - Dashboard'
     loadBooking()
   }, [loadBooking])
 
