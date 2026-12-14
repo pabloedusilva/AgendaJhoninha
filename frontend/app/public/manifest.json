@@ -1,6 +1,6 @@
 {
-  "name": "AgendaJhoninha - Agendamentos",
-  "short_name": "AgendaJhoninha - Agendamentos",
+  "name": "AgendaJhoninha",
+  "short_name": "AgendaJhoninha",
   "description": "Agende seu corte na barbearia Jhoninha do Corte e receba avisos do seu agendamento",
   "start_url": "/",
   "scope": "/",
