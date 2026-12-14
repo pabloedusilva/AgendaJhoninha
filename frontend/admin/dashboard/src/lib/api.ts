@@ -324,8 +324,13 @@ async function requisicaoSemCache<T>(caminho: string, opcoes: OpcoesRequisicao =
     // Uma única tentativa de renovação via cookie httpOnly; depois repete.
     try {
       await renovarSessao()
-    } catch {
-      notificarSessaoExpirada()
+    } catch (erroRenovacao) {
+      // Só desloga com 401 definitivo da renovação (sessão
+      // inválida, expirada ou revogada). Falha transitória de
+      // rede/servidor não encerra a sessão salva no navegador.
+      if (erroRenovacao instanceof ErroApi && erroRenovacao.status === 401) {
+        notificarSessaoExpirada()
+      }
       throw erro
     }
     return executar<T>(caminho, { ...opcoes, tentarRenovar: false })

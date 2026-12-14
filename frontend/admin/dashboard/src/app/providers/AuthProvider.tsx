@@ -55,8 +55,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       } catch (erro) {
         const definitivo = erro instanceof ErroApi && erro.status === 401
-        if (!definitivo && tentativa < 4) {
-          await new Promise((resolver) => setTimeout(resolver, 1000 * 2 ** tentativa))
+        if (!definitivo) {
+          // Falha transitória (rede, API acordando no Render, 5xx)
+          // NUNCA desloga: continua tentando com espera crescente
+          // até a API responder. A tela fica no carregamento, sem
+          // piscar o login. Só o 401 definitivo encerra a sessão.
+          const esperaMs = Math.min(1000 * 2 ** tentativa, 10_000)
+          await new Promise((resolver) => setTimeout(resolver, esperaMs))
           if (ativo) return restaurar(tentativa + 1)
           return
         }
