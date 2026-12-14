@@ -195,11 +195,36 @@ async function sincronizarNeon() {
             const diff = totalSupabase - totalNeon
             log(`     ${tabela}: ${diff} registro(s) novo(s) detectado(s)`)
             
-            // Sincronizar apenas novos (assumindo ID sequencial)
-            const dados = await clientSupabase.query(
-              `SELECT * FROM "${tabela}" ORDER BY id DESC LIMIT $1`,
-              [diff]
-            )
+            // Verificar se tabela tem coluna 'id'
+            const temId = await clientSupabase.query(`
+              SELECT column_name 
+              FROM information_schema.columns 
+              WHERE table_name = $1 AND column_name = 'id'
+            `, [tabela])
+            
+            // Sincronizar apenas novos
+            let dados
+            if (temId.rows.length > 0) {
+              // Tabela tem ID: usar ORDER BY id DESC
+              dados = await clientSupabase.query(
+                `SELECT * FROM "${tabela}" ORDER BY id DESC LIMIT $1`,
+                [diff]
+              )
+            } else {
+              // Tabela sem ID: comparar por chave primária ou buscar todos novos
+              // Para _migrations, comparar por 'nome'
+              if (tabela === '_migrations') {
+                const nomesNeon = await clientNeon.query(`SELECT nome FROM "_migrations"`)
+                const nomesExistentes = nomesNeon.rows.map(r => r.nome)
+                const todosSupabase = await clientSupabase.query(`SELECT * FROM "_migrations"`)
+                dados = {
+                  rows: todosSupabase.rows.filter(r => !nomesExistentes.includes(r.nome))
+                }
+              } else {
+                // Outras tabelas sem ID: sincronização completa
+                dados = await clientSupabase.query(`SELECT * FROM "${tabela}" LIMIT $1`, [diff])
+              }
+            }
             
             if (dados.rows.length > 0) {
               const colunas = Object.keys(dados.rows[0])
