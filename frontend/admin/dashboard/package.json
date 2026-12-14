@@ -1,5 +1,6 @@
 {
-  "name": "barber-dashboard",
+  "name": "agendajhoninha-dashboard-frontend",
+  "description": "AgendaJhoninha - Dashboard - frontend",
   "version": "1.0.0",
   "private": true,
   "type": "module",

@@ -1,1 +1,36 @@
-{"background_color":"#0a0a0a","categories":["lifestyle","productivity"],"description":"Agende seu corte na barbearia Jhoninha do Corte e receba avisos do seu agendamento","display":"standalone","icons":[{"purpose":"any","sizes":"192x192","src":"/assets/images/logos/logo.png","type":"image/png"},{"purpose":"any","sizes":"512x512","src":"/assets/images/logos/logo.png","type":"image/png"},{"purpose":"maskable","sizes":"512x512","src":"/assets/images/logos/logo.png","type":"image/png"}],"name":"Jhoninha do Corte - Agendamentos","orientation":"portrait-primary","prefer_related_applications":false,"scope":"/","short_name":"Jhoninha do Corte","start_url":"/","theme_color":"#C9953B"}
+{
+  "name": "AgendaJhoninha",
+  "short_name": "AgendaJhoninha",
+  "description": "Agende seu corte na barbearia Jhoninha do Corte e receba avisos do seu agendamento",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0a0a0a",
+  "theme_color": "#C9953B",
+  "orientation": "portrait-primary",
+  "categories": [
+    "lifestyle",
+    "productivity"
+  ],
+  "prefer_related_applications": false,
+  "icons": [
+    {
+      "purpose": "any",
+      "sizes": "192x192",
+      "src": "/assets/images/logos/logo.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "any",
+      "sizes": "512x512",
+      "src": "/assets/images/logos/logo.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "maskable",
+      "sizes": "512x512",
+      "src": "/assets/images/logos/logo.png",
+      "type": "image/png"
+    }
+  ]
+}

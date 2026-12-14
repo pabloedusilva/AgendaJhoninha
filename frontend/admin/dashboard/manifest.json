@@ -1,7 +1,7 @@
 {
-  "name": "Agenda Jhoninha - Barbeiro",
-  "short_name": "Agenda Jhoninha",
-  "description": "Sistema de agendamento da barbearia Jhoninha do Corte",
+  "name": "AgendaJhoninha - Dashboard",
+  "short_name": "AgendaJhoninha",
+  "description": "AgendaJhoninha - Dashboard - frontend",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

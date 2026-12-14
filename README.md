@@ -1,4 +1,4 @@
-# Agenda Jhoninha
+# AgendaJhoninha
 
 Sistema de agendamentos da barbearia **Jhoninha do Corte**: app público para o
 cliente agendar e painel privado para o administrador gerenciar agenda,

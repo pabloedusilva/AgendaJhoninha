@@ -1,4 +1,6 @@
 {
+  "name": "agendajhoninha-api",
+  "description": "AgendaJhoninha - API",
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1189.0",
     "@aws-sdk/lib-storage": "^3.1189.0",
@@ -12,11 +14,9 @@
     "web-push": "^4.0.0",
     "zod": "^3.24.1"
   },
-  "description": "API de agendamentos da barbearia Jhoninha do Corte",
   "engines": {
     "node": ">=20"
   },
-  "name": "agenda-jhoninha-backend",
   "private": true,
   "scripts": {
     "dev": "node --env-file=.env --watch src/servidor.js",

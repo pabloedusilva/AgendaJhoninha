@@ -1,6 +1,6 @@
-# Agenda Jhoninha - Login
+# AgendaJhoninha - Dashboard
 
-Formulário de login para acessar o painel administrativo da Agenda Jhoninha.
+Formulário de login para acessar o painel administrativo do AgendaJhoninha.
 
 O login é real: `POST /api/admin/autenticacao/login` (ver
 `dashboard/src/lib/api.ts`). O access token fica somente em memória e a

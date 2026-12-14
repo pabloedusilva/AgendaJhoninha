@@ -25,7 +25,7 @@ export default function Account() {
   const [message, setMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null)
 
   useEffect(() => {
-    document.title = 'Agenda Jhoninha | Minha Conta'
+    document.title = 'AgendaJhoninha - Dashboard | Minha Conta'
   }, [])
 
   const handleUsernameEdit = () => {
