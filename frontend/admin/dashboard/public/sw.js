@@ -1,5 +1,7 @@
 // Service Worker - Barber App
-const CACHE_NAME = 'barber-app-v4'
+// v5: limpa o cache do build anterior no deploy da sessão
+// persistente, para o painel não rodar JavaScript antigo.
+const CACHE_NAME = 'barber-app-v5'
 
 const ESSENTIAL_ASSETS = [
   '/',

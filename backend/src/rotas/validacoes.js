@@ -23,14 +23,32 @@ export const telefone = z
 export const esquemaLogin = z.object({
   usuario: z.string().trim().min(1, 'Informe o usuário.').max(60),
   senha: z.string().min(1, 'Informe a senha.').max(200),
+  // "Salvar entrada / manter conectado": sessão persistente em
+  // cookie httpOnly. A senha nunca é salva no navegador.
+  manterConectado: z.boolean().default(false),
 })
 
 export const esquemaTrocarSenha = z.object({
-  senhaAtual: z.string().min(1).max(200),
+  senhaAtual: z.string().min(1, 'Informe a senha atual.').max(200),
   novaSenha: z
     .string()
     .min(10, 'A nova senha deve ter pelo menos 10 caracteres.')
-    .max(200),
+    .max(200)
+    .regex(/[A-Za-z]/, 'A nova senha deve ter pelo menos uma letra.')
+    .regex(/\d/, 'A nova senha deve ter pelo menos um número.'),
+})
+
+export const esquemaTrocarUsuario = z.object({
+  novoUsuario: z
+    .string()
+    .trim()
+    .min(3, 'O nome de usuário deve ter pelo menos 3 caracteres.')
+    .max(30, 'O nome de usuário deve ter no máximo 30 caracteres.')
+    .regex(
+      /^[A-Za-z0-9._-]+$/,
+      'Use apenas letras, números, ponto, hífen ou sublinhado no nome de usuário.',
+    ),
+  senhaAtual: z.string().min(1, 'Informe a senha atual para confirmar.').max(200),
 })
 
 export const esquemaNovoAgendamento = z.object({
