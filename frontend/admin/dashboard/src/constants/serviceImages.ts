@@ -1,6 +1,10 @@
 /**
- * Available service images from public/assets/images/services
- * These images are predefined and can be selected when creating or editing a service
+ * Galeria oficial de imagens dos serviços, oferecida no modal de
+ * adicionar/editar serviço. Os arquivos vivem em
+ * public/assets/images/services/ desta dashboard; o build do app do
+ * cliente espelha a pasta e o backend só aceita caminhos desta lista
+ * (backend/src/modulos/catalogo/imagens-servicos.js). Ao adicionar
+ * uma imagem, inclua o arquivo, o caminho aqui e na lista do backend.
  */
 export const SERVICE_IMAGES = [
   '/assets/images/services/servico-cabelo-preto.jpg',

@@ -1,0 +1,52 @@
+/**
+ * Galeria oficial de imagens dos serviços.
+ *
+ * A dashboard oferece exatamente estas imagens no modal de adicionar
+ * e editar serviço (frontend/admin/dashboard/src/constants/serviceImages.ts)
+ * e os arquivos vivem em
+ * frontend/admin/dashboard/public/assets/images/services/.
+ * O build do app do cliente espelha essa pasta, então o mesmo caminho
+ * salvo em servicos.imagem_url resolve nos dois frontends.
+ *
+ * Só caminhos desta lista podem ser gravados: nenhuma URL externa ou
+ * arbitrária entra no banco pela API, o que elimina imagem quebrada,
+ * conteúdo de terceiro e qualquer vetor de SSRF/open redirect.
+ * Ao adicionar uma imagem nova à galeria, inclua o arquivo na pasta
+ * da dashboard, o caminho aqui e na constante da dashboard.
+ */
+export const IMAGENS_SERVICOS = [
+  '/assets/images/services/servico-cabelo-preto.jpg',
+  '/assets/images/services/servico-barba-preto.jpg',
+  '/assets/images/services/servico-sobrancelha-preto.jpg',
+  '/assets/images/services/servico-maquina-preto.jpg',
+  '/assets/images/services/servico-corte2-preto.jpg',
+  '/assets/images/services/servico-corte-infantil-preto.jpg',
+  '/assets/images/services/servico-corte1-preto.jpg',
+  '/assets/images/services/servico-corte3-preto.jpg',
+  '/assets/images/services/servico-corte4-preto.jpg',
+  '/assets/images/services/servico-cabelo-branco.jpg',
+  '/assets/images/services/servico-barba-branco.jpg',
+  '/assets/images/services/servico-sobrancelha-branco.jpg',
+  '/assets/images/services/servico-cabelo-azul.jpg',
+  '/assets/images/services/servico-cabelo-rosa.jpg',
+  '/assets/images/services/servico-cabelo-vermelho.jpg',
+  '/assets/images/services/servico-corte-azul.jpg',
+  '/assets/images/services/servico-corte-rosa.jpg',
+  '/assets/images/services/servico-corte-vermelho.jpg',
+  '/assets/images/services/servico-bigode-branco.jpg',
+  '/assets/images/services/servico-bigode-preto.jpg',
+  '/assets/images/services/servico-corte-2-branco.jpg',
+  '/assets/images/services/servico-corte-branco.jpg',
+  '/assets/images/services/servico-corte-infantil-branco.jpg',
+  '/assets/images/services/servico-corte1-branco.jpg',
+  '/assets/images/services/servico-corte3-branco.jpg',
+  '/assets/images/services/servico-corte4-branco.jpg',
+  '/assets/images/services/servico-maquina-branco.jpg',
+  '/assets/images/services/servico-tesoura-branco.jpg',
+  '/assets/images/services/servico-tesoura-preto.jpg',
+]
+
+const GALERIA = new Set(IMAGENS_SERVICOS)
+
+/** Verdadeiro somente para imagens da galeria oficial. */
+export const ehImagemDaGaleria = (caminho) => GALERIA.has(caminho)

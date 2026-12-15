@@ -24,3 +24,12 @@ export const handleImageError = (e: React.SyntheticEvent<HTMLImageElement>) => {
 export const getImageSrc = (src?: string | null): string => {
   return src || DEFAULT_IMAGE
 }
+
+// Imagem de serviço só pode vir da galeria oficial (a mesma do modal
+// da dashboard, espelhada no build deste app). Qualquer outro valor
+// cai na imagem padrão, nunca em URL de terceiro.
+const IMAGEM_SERVICO = /^\/assets\/images\/services\/[a-z0-9-]+\.jpg$/
+
+export const getServiceImageSrc = (src?: string | null): string => {
+  return src && IMAGEM_SERVICO.test(src) ? src : DEFAULT_IMAGE
+}

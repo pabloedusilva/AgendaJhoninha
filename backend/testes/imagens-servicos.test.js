@@ -1,0 +1,70 @@
+/**
+ * Testes das imagens dos serviços.
+ *
+ * A imagem escolhida na galeria da dashboard precisa chegar ao app
+ * do cliente: o backend só grava caminhos da galeria oficial, a
+ * listagem pública devolve imagem_url e todo caminho da lista tem
+ * arquivo real na pasta da galeria (que o build do app espelha).
+ */
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { readdir } from 'node:fs/promises'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { IMAGENS_SERVICOS, ehImagemDaGaleria } from '../src/modulos/catalogo/imagens-servicos.js'
+import { formatarServico } from '../src/modulos/catalogo/catalogo.servico.js'
+import { esquemaServico, esquemaAtualizarServico } from '../src/rotas/validacoes.js'
+
+const servicoValido = {
+  nome: 'Corte de cabelo',
+  precoCentavos: 3500,
+  duracaoMinutos: 45,
+}
+
+describe('imagens dos serviços', () => {
+  it('aceita imagem da galeria ao criar e ao editar', () => {
+    const imagem = IMAGENS_SERVICOS[0]
+    assert.equal(esquemaServico.parse({ ...servicoValido, imagemUrl: imagem }).imagemUrl, imagem)
+    assert.equal(esquemaAtualizarServico.parse({ imagemUrl: imagem }).imagemUrl, imagem)
+    // Sem imagem continua válido: o app mostra a imagem padrão.
+    assert.equal(esquemaServico.parse(servicoValido).imagemUrl, undefined)
+  })
+
+  it('rejeita URL externa, caminho arbitrário e traversal', () => {
+    for (const invalida of [
+      'https://exemplo.com/foto.jpg',
+      'http://169.254.169.254/latest/meta-data',
+      '/assets/images/services/../logos/logo.png',
+      '/assets/images/services/nao-existe.jpg',
+      'javascript:alert(1)',
+      '',
+    ]) {
+      assert.equal(ehImagemDaGaleria(invalida), false, invalida)
+      assert.throws(() => esquemaServico.parse({ ...servicoValido, imagemUrl: invalida }), invalida)
+      assert.throws(() => esquemaAtualizarServico.parse({ imagemUrl: invalida }), invalida)
+    }
+  })
+
+  it('listagem pública entrega a imagem_url gravada', () => {
+    const servico = formatarServico({
+      id: '00000000-0000-4000-8000-000000000001',
+      nome: 'Barba',
+      descricao: null,
+      preco_centavos: 2500,
+      duracao_minutos: 30,
+      imagem_url: '/assets/images/services/servico-barba-preto.jpg',
+      ativo: true,
+    })
+    assert.equal(servico.imagemUrl, '/assets/images/services/servico-barba-preto.jpg')
+  })
+
+  it('toda imagem da lista existe na galeria da dashboard, e vice-versa', async () => {
+    const pasta = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '../../frontend/admin/dashboard/public/assets/images/services',
+    )
+    const arquivos = (await readdir(pasta)).filter((nome) => nome.endsWith('.jpg')).sort()
+    const caminhos = IMAGENS_SERVICOS.map((caminho) => path.basename(caminho)).sort()
+    assert.deepEqual(caminhos, arquivos)
+  })
+})

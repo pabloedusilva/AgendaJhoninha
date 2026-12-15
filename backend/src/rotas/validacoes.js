@@ -4,6 +4,7 @@
  */
 import { z } from 'zod'
 import { dataValida } from '../utilitarios/datas.js'
+import { ehImagemDaGaleria } from '../modulos/catalogo/imagens-servicos.js'
 
 export const uuid = z.string().uuid('Identificador inválido.')
 
@@ -79,7 +80,12 @@ export const esquemaServico = z.object({
   descricao: z.string().trim().max(500).optional(),
   precoCentavos: z.number().int().min(0).max(1_000_000),
   duracaoMinutos: z.number().int().min(5).max(480),
-  imagemUrl: z.string().max(500).optional(),
+  // Só imagens da galeria oficial do modal da dashboard: nenhuma
+  // URL externa ou arbitrária é aceita nem gravada no banco.
+  imagemUrl: z
+    .string()
+    .refine(ehImagemDaGaleria, 'Escolha uma imagem da galeria de serviços.')
+    .optional(),
   ordem: z.number().int().min(0).max(999).optional(),
 })
 
