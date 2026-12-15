@@ -14,8 +14,8 @@
  */
 
 // Logo oficial do app (mesmo arquivo nos dois frontends).
-const ICONE = '/assets/images/logos/logo.png'
-const BADGE = '/assets/images/logos/logo.png'
+const ICONE = '/assets/images/logos/logo.webp'
+const BADGE = '/assets/images/logos/logo.webp'
 
 // Destinos internos. Os dois frontends usam HashRouter.
 const DESTINO_CLIENTE = '/#/agendamentos'

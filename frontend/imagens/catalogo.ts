@@ -9,11 +9,11 @@
  * duas origens.
  *
  * Estrutura da pasta global:
- *   logos/      logo.png e jhoninhadocorte.png
+ *   logos/      logo.webp
  *   defaults/   default.webp (imagem padrão)
  *   services/   galeria oficial dos serviços (modal da dashboard)
  *   favicon/    favicons e ícones do PWA
- *   background.png
+ *   background.webp
  *
  * Ao adicionar uma imagem de serviço: coloque o arquivo em
  * services/, o caminho em SERVICE_IMAGES aqui e na lista do backend
@@ -29,42 +29,41 @@
 // mantendo o mesmo nome.
 export const VERSAO_IMAGENS = '2'
 
-export const LOGO = '/assets/images/logos/logo.png'
-export const LOGO_NOME = '/assets/images/logos/jhoninhadocorte.png'
+export const LOGO = '/assets/images/logos/logo.webp'
 export const IMAGEM_PADRAO = '/assets/images/defaults/default.webp'
-export const BACKGROUND = '/assets/images/background.png'
+export const BACKGROUND = '/assets/images/background.webp'
 
 /** Galeria oficial oferecida no modal de adicionar/editar serviço. */
 export const SERVICE_IMAGES = [
-  '/assets/images/services/servico-cabelo-preto.jpg',
-  '/assets/images/services/servico-barba-preto.jpg',
-  '/assets/images/services/servico-sobrancelha-preto.jpg',
-  '/assets/images/services/servico-maquina-preto.jpg',
-  '/assets/images/services/servico-corte2-preto.jpg',
-  '/assets/images/services/servico-corte-infantil-preto.jpg',
-  '/assets/images/services/servico-corte1-preto.jpg',
-  '/assets/images/services/servico-corte3-preto.jpg',
-  '/assets/images/services/servico-corte4-preto.jpg',
-  '/assets/images/services/servico-cabelo-branco.jpg',
-  '/assets/images/services/servico-barba-branco.jpg',
-  '/assets/images/services/servico-sobrancelha-branco.jpg',
-  '/assets/images/services/servico-cabelo-azul.jpg',
-  '/assets/images/services/servico-cabelo-rosa.jpg',
-  '/assets/images/services/servico-cabelo-vermelho.jpg',
-  '/assets/images/services/servico-corte-azul.jpg',
-  '/assets/images/services/servico-corte-rosa.jpg',
-  '/assets/images/services/servico-corte-vermelho.jpg',
-  '/assets/images/services/servico-bigode-branco.jpg',
-  '/assets/images/services/servico-bigode-preto.jpg',
-  '/assets/images/services/servico-corte-2-branco.jpg',
-  '/assets/images/services/servico-corte-branco.jpg',
-  '/assets/images/services/servico-corte-infantil-branco.jpg',
-  '/assets/images/services/servico-corte1-branco.jpg',
-  '/assets/images/services/servico-corte3-branco.jpg',
-  '/assets/images/services/servico-corte4-branco.jpg',
-  '/assets/images/services/servico-maquina-branco.jpg',
-  '/assets/images/services/servico-tesoura-branco.jpg',
-  '/assets/images/services/servico-tesoura-preto.jpg',
+  '/assets/images/services/servico-cabelo-preto.webp',
+  '/assets/images/services/servico-barba-preto.webp',
+  '/assets/images/services/servico-sobrancelha-preto.webp',
+  '/assets/images/services/servico-maquina-preto.webp',
+  '/assets/images/services/servico-corte2-preto.webp',
+  '/assets/images/services/servico-corte-infantil-preto.webp',
+  '/assets/images/services/servico-corte1-preto.webp',
+  '/assets/images/services/servico-corte3-preto.webp',
+  '/assets/images/services/servico-corte4-preto.webp',
+  '/assets/images/services/servico-cabelo-branco.webp',
+  '/assets/images/services/servico-barba-branco.webp',
+  '/assets/images/services/servico-sobrancelha-branco.webp',
+  '/assets/images/services/servico-cabelo-azul.webp',
+  '/assets/images/services/servico-cabelo-rosa.webp',
+  '/assets/images/services/servico-cabelo-vermelho.webp',
+  '/assets/images/services/servico-corte-azul.webp',
+  '/assets/images/services/servico-corte-rosa.webp',
+  '/assets/images/services/servico-corte-vermelho.webp',
+  '/assets/images/services/servico-bigode-branco.webp',
+  '/assets/images/services/servico-bigode-preto.webp',
+  '/assets/images/services/servico-corte-2-branco.webp',
+  '/assets/images/services/servico-corte-branco.webp',
+  '/assets/images/services/servico-corte-infantil-branco.webp',
+  '/assets/images/services/servico-corte1-branco.webp',
+  '/assets/images/services/servico-corte3-branco.webp',
+  '/assets/images/services/servico-corte4-branco.webp',
+  '/assets/images/services/servico-maquina-branco.webp',
+  '/assets/images/services/servico-tesoura-branco.webp',
+  '/assets/images/services/servico-tesoura-preto.webp',
 ] as const
 
 /**

@@ -74,9 +74,15 @@ function inventario() {
         usouPastaAntiga = true
       }
     }
+    // Background pode estar nas pastas antigas como PNG
     const backgroundAntigo = path.join(antiga, 'assets/images/background.png')
     if (existsSync(backgroundAntigo)) {
       arquivos.set('assets/images/background.png', backgroundAntigo)
+      usouPastaAntiga = true
+    }
+    const backgroundAntigoWebp = path.join(antiga, 'assets/images/background.webp')
+    if (existsSync(backgroundAntigoWebp)) {
+      arquivos.set('assets/images/background.webp', backgroundAntigoWebp)
       usouPastaAntiga = true
     }
   }
@@ -86,8 +92,14 @@ function inventario() {
       arquivos.set(`${prefixo}/${nome}`, path.join(pastaGlobal, origem, nome))
     }
   }
-  const background = path.join(pastaGlobal, 'background.png')
-  if (existsSync(background)) arquivos.set('assets/images/background.png', background)
+  // Background pode ser PNG ou WebP
+  const backgroundWebp = path.join(pastaGlobal, 'background.webp')
+  const backgroundPng = path.join(pastaGlobal, 'background.png')
+  if (existsSync(backgroundWebp)) {
+    arquivos.set('assets/images/background.webp', backgroundWebp)
+  } else if (existsSync(backgroundPng)) {
+    arquivos.set('assets/images/background.png', backgroundPng)
+  }
 
   return { arquivos, usouPastaAntiga }
 }
