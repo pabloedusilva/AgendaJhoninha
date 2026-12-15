@@ -2,17 +2,18 @@
  * Galeria oficial de imagens dos serviços.
  *
  * A dashboard oferece exatamente estas imagens no modal de adicionar
- * e editar serviço (frontend/admin/dashboard/src/constants/serviceImages.ts)
- * e os arquivos vivem em
- * frontend/admin/dashboard/public/assets/images/services/.
- * O build do app do cliente espelha essa pasta, então o mesmo caminho
- * salvo em servicos.imagem_url resolve nos dois frontends.
+ * e editar serviço (catálogo compartilhado em
+ * frontend/imagens/catalogo.ts) e os arquivos vivem na pasta global
+ * única de imagens, frontend/imagens/services/. O plugin do Vite
+ * emite a pasta global no build dos dois frontends, então o mesmo
+ * caminho salvo em servicos.imagem_url resolve nas duas origens.
  *
  * Só caminhos desta lista podem ser gravados: nenhuma URL externa ou
  * arbitrária entra no banco pela API, o que elimina imagem quebrada,
  * conteúdo de terceiro e qualquer vetor de SSRF/open redirect.
- * Ao adicionar uma imagem nova à galeria, inclua o arquivo na pasta
- * da dashboard, o caminho aqui e na constante da dashboard.
+ * Ao adicionar uma imagem nova à galeria, inclua o arquivo em
+ * frontend/imagens/services/, o caminho aqui e no catálogo
+ * compartilhado (frontend/imagens/catalogo.ts).
  */
 export const IMAGENS_SERVICOS = [
   '/assets/images/services/servico-cabelo-preto.jpg',

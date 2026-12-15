@@ -71,7 +71,8 @@
   left: 0;
   right: 0;
   height: 60vh;
-  background-image: url('/assets/images/background.png');
+  /* Pasta global de imagens (frontend/imagens/background.png); ?v= fura cache antigo */
+  background-image: url('/assets/images/background.png?v=2');
   background-size: cover;
   background-position: center top;
   background-repeat: no-repeat;

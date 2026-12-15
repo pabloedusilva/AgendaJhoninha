@@ -4,11 +4,13 @@
  * A imagem escolhida na galeria da dashboard precisa chegar ao app
  * do cliente: o backend só grava caminhos da galeria oficial, a
  * listagem pública devolve imagem_url e todo caminho da lista tem
- * arquivo real na pasta da galeria (que o build do app espelha).
+ * arquivo real na pasta global de imagens (frontend/imagens/services/),
+ * emitida no build dos dois frontends pelo plugin do Vite.
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { readdir } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { IMAGENS_SERVICOS, ehImagemDaGaleria, normalizarImagemServico } from '../src/modulos/catalogo/imagens-servicos.js'
@@ -75,11 +77,15 @@ describe('imagens dos serviços', () => {
     assert.equal(servico.imagemUrl, '/assets/images/services/servico-barba-preto.jpg')
   })
 
-  it('toda imagem da lista existe na galeria da dashboard, e vice-versa', async () => {
-    const pasta = path.resolve(
-      path.dirname(fileURLToPath(import.meta.url)),
+  it('toda imagem da lista existe na pasta global, e vice-versa', async () => {
+    const base = path.dirname(fileURLToPath(import.meta.url))
+    // Pasta global única; na transição dos binários, a pasta antiga.
+    const pastaGlobal = path.resolve(base, '../../frontend/imagens/services')
+    const pastaAntiga = path.resolve(
+      base,
       '../../frontend/admin/dashboard/public/assets/images/services',
     )
+    const pasta = existsSync(pastaGlobal) ? pastaGlobal : pastaAntiga
     const arquivos = (await readdir(pasta)).filter((nome) => nome.endsWith('.jpg')).sort()
     const caminhos = IMAGENS_SERVICOS.map((caminho) => path.basename(caminho)).sort()
     assert.deepEqual(caminhos, arquivos)

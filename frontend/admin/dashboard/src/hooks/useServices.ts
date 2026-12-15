@@ -9,7 +9,7 @@ import {
   type DadosServico,
   type ServicoApi,
 } from '../lib/api'
-import { SERVICE_IMAGES, normalizarImagemServico } from '../constants/serviceImages'
+import { SERVICE_IMAGES, normalizarImagemServico } from '@imagens/catalogo'
 
 function paraServicoUi(servico: ServicoApi): Service {
   return {

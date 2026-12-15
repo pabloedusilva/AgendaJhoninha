@@ -5,8 +5,9 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "predev": "node ../../imagens/gerar-icones-pwa.mjs",
     "dev": "vite",
-    "prebuild": "node scripts/gerar-icones-pwa.mjs",
+    "prebuild": "node ../../imagens/gerar-icones-pwa.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "test": "node --test src/utils/agendamentoEmAndamento.test.ts"

@@ -305,16 +305,12 @@ ui-debug.log
 !config.example.js
 
 # Important: Public assets ARE tracked
-# The following directories should be committed:
-# - /frontend/app/public/
-# - /frontend/admin/dashboard/public/
-# - All images, icons, and favicons in public folders
+# Todas as imagens dos dois frontends vivem na pasta global única
+# frontend/imagens/ (logos, defaults, services, favicon, background).
+# Não há pasta de imagens dentro de cada frontend: o plugin do Vite
+# (frontend/imagens/plugin-vite.mjs) emite a pasta global no build
+# dos dois apps. Nos public/ ficam só manifest.json e sw.js.
 
-# Ícones do PWA gerados no build a partir da logo (scripts/gerar-icones-pwa.mjs)
-frontend/app/public/favicon/icon-*.png
-frontend/admin/dashboard/public/favicon/icon-*.png
-
-# Galeria de serviços espelhada no build do app a partir da dashboard
-# (frontend/app/scripts/copiar-imagens-servicos.mjs): a fonte da verdade
-# é frontend/admin/dashboard/public/assets/images/services/
-frontend/app/public/assets/images/services/
+# Ícones do PWA gerados no build a partir da logo da pasta global
+# (frontend/imagens/gerar-icones-pwa.mjs)
+frontend/imagens/favicon/icon-*.png

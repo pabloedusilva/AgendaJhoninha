@@ -5,9 +5,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "predev": "node scripts/copiar-imagens-servicos.mjs",
+    "predev": "node ../imagens/gerar-icones-pwa.mjs",
     "dev": "vite",
-    "build": "node scripts/gerar-icones-pwa.mjs && node scripts/copiar-imagens-servicos.mjs && tsc && vite build",
+    "prebuild": "node ../imagens/gerar-icones-pwa.mjs",
+    "build": "tsc && vite build",
     "preview": "vite preview"
   },
   "dependencies": {

@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { Navigate } from 'react-router-dom'
 import LoginForm from '../components/LoginForm'
 import { useAuth } from '../hooks/useAuth'
+import { LOGO } from '@imagens/catalogo'
 
 export default function Login() {
   const { administrador, carregando } = useAuth()
@@ -23,7 +24,7 @@ export default function Login() {
           <div className="text-center mb-8 animate-fade-in">
             <div className="flex justify-center mb-6">
               <img 
-                src="/assets/images/logos/logo.png" 
+                src={LOGO} 
                 alt="Logo" 
                 className="w-[140px] sm:w-[160px] h-auto"
               />

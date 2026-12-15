@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { Service, ServiceFormData } from '../../types/service.types'
-import { SERVICE_IMAGES } from '../../constants/serviceImages'
+import { SERVICE_IMAGES, urlImagemServico } from '@imagens/catalogo'
 import ImageWithFallback from '../ui/ImageWithFallback'
 
 interface ServiceFormProps {
@@ -97,7 +97,7 @@ export default function ServiceForm({ initialData, onSubmit, onCancel, isEdit = 
           <div className="grid gap-4">
             <div className="aspect-video rounded-xl overflow-hidden bg-surface border border-border">
               <img
-                src={formData.image}
+                src={urlImagemServico(formData.image)}
                 alt="Preview"
                 className="w-full h-full object-cover"
               />
@@ -129,7 +129,7 @@ export default function ServiceForm({ initialData, onSubmit, onCancel, isEdit = 
                   }`}
                 >
                   <ImageWithFallback
-                    src={img}
+                    src={urlImagemServico(img)}
                     alt="Service image"
                     containerClassName="aspect-square"
                     className="w-full h-full object-cover"

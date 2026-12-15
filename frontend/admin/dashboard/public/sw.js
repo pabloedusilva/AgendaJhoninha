@@ -1,15 +1,15 @@
 // Service Worker - Barber App
-// v6: limpa o cache anterior para o manifesto e os ícones do PWA
-// (nome e logo na tela de início) atualizarem no aparelho.
-const CACHE_NAME = 'barber-app-v6'
+// v7: limpa o cache anterior (imagens passaram para a pasta global
+// frontend/imagens/ e as URLs ganharam versão anti-cache).
+const CACHE_NAME = 'barber-app-v7'
 
 const ESSENTIAL_ASSETS = [
   '/',
   '/index.html',
   '/manifest.json',
-  '/favicon/icon-192.png',
-  '/favicon/icon-512.png',
-  '/favicon/icon-maskable-512.png'
+  '/favicon/icon-192.png?v=2',
+  '/favicon/icon-512.png?v=2',
+  '/favicon/icon-maskable-512.png?v=2'
 ]
 
 self.addEventListener('install', (event) => {
@@ -89,7 +89,7 @@ self.addEventListener('message', (event) => {
 // Notificações push (Web Push) do administrador
 // ---------------------------------------------------------------------
 
-const ICONE_PADRAO = '/favicon/icon-192.png'
+const ICONE_PADRAO = '/favicon/icon-192.png?v=2'
 
 self.addEventListener('push', (event) => {
   let dados = {}
