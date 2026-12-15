@@ -28,6 +28,17 @@
   pointer-events: none;
 }
 
+/* Anti-flash: logo, texto e rodapé entram suaves quando o
+ * limiar passa; antes disso a tela é só o fundo preto liso. */
+.tela-carregamento__revelar {
+  animation: tela-carregamento-revelar 0.45s ease both;
+}
+
+@keyframes tela-carregamento-revelar {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 .tela-carregamento__logo {
   width: min(52vw, 230px);
   height: auto;
@@ -103,5 +114,6 @@
 @media (prefers-reduced-motion: reduce) {
   .tela-carregamento { transition: opacity 0.2s ease; }
   .tela-carregamento__texto,
-  .tela-carregamento__pontos::after { animation: none; }
+  .tela-carregamento__pontos::after,
+  .tela-carregamento__revelar { animation: none; }
 }
