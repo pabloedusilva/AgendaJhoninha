@@ -7,10 +7,9 @@
  * onde o plugin do Vite emite os ícones no build dos dois apps.
  * Os PNGs gerados não ficam versionados no Git.
  *
- * - icon-192/512: ícone comum (purpose "any").
- * - icon-maskable-192/512: logo dentro da zona segura (78% do
- *   quadro) sobre o fundo do app, para o Android não cortar a logo
- *   ao aplicar a máscara do aparelho.
+ * - icon-192/512: ícone comum com logo centralizada e fundo preto.
+ * - icon-maskable-192/512: logo na zona segura (78%) com fundo preto,
+ *   para o Android não cortar ao aplicar a máscara do aparelho.
  */
 import { existsSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
@@ -41,18 +40,22 @@ if (!logo) {
 }
 
 const destino = path.join(pastaGlobal, 'favicon')
-const FUNDO = { r: 10, g: 10, b: 10, alpha: 1 } // #0a0a0a, fundo do app
+const FUNDO = { r: 0, g: 0, b: 0, alpha: 1 } // #000000, fundo preto puro para PWA
 
 await mkdir(destino, { recursive: true })
 
 for (const tamanho of [192, 512]) {
-  await sharp(logo)
-    .resize(tamanho, tamanho)
+  // Ícone comum (any) - também com fundo preto para consistência
+  const interno = Math.round(tamanho * 0.78)
+  const logoReduzida = await sharp(logo).resize(interno, interno).png().toBuffer()
+  await sharp({
+    create: { width: tamanho, height: tamanho, channels: 4, background: FUNDO },
+  })
+    .composite([{ input: logoReduzida, gravity: 'center' }])
     .png()
     .toFile(path.join(destino, `icon-${tamanho}.png`))
 
-  const interno = Math.round(tamanho * 0.78)
-  const logoReduzida = await sharp(logo).resize(interno, interno).png().toBuffer()
+  // Ícone maskable - logo ainda menor (zona segura 78%)
   await sharp({
     create: { width: tamanho, height: tamanho, channels: 4, background: FUNDO },
   })
