@@ -45,11 +45,6 @@ export function TelaCarregamento({ children }: { children: ReactNode }) {
           {estado === 'falha' ? (
             <div className="tela-carregamento__falha tela-carregamento__revelar" role="alert">
               <p className="tela-carregamento__falha-titulo">Falha ao conectar</p>
-              <p className="tela-carregamento__falha-mensagem">
-                Não conseguimos conectar ao servidor. Ele pode estar
-                acordando ou temporariamente fora do ar. Verifique sua
-                conexão e tente novamente em instantes.
-              </p>
               <button type="button" className="btn btn-primary" onClick={tentarNovamente}>
                 Tentar novamente
               </button>
