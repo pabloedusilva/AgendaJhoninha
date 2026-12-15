@@ -7,6 +7,7 @@ import { NotificationsProvider } from '@barber/features/notifications/providers/
 import { NotificationProvider } from '@barber/contexts/NotificationContext'
 import { NavbarPreferenceProvider } from './providers/NavbarPreferenceProvider'
 import { initPWA } from '@barber/utils/pwa'
+import { TelaCarregamento } from '@barber/components/feedback/TelaCarregamento'
 import '@barber/styles/index.css'
 
 // Inicializa PWA
@@ -15,6 +16,7 @@ initPWA()
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <HashRouter>
+      <TelaCarregamento>
       <AuthProvider>
         <NavbarPreferenceProvider>
           <NotificationProvider>
@@ -24,6 +26,7 @@ createRoot(document.getElementById('root')!).render(
           </NotificationProvider>
         </NavbarPreferenceProvider>
       </AuthProvider>
+      </TelaCarregamento>
     </HashRouter>
   </StrictMode>
 )
