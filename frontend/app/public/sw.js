@@ -11,7 +11,7 @@
  * atuais da API, então nada de resposta velha ou autenticada em cache.
  */
 
-const ICONE_PADRAO = '/favicon/icon-192.png'
+const ICONE_PADRAO = '/favicon/icon-192.png?v=2'
 
 self.addEventListener('install', () => {
   self.skipWaiting()

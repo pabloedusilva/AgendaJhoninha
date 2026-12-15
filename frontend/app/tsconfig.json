@@ -24,7 +24,8 @@
       "@context/*": ["./src/context/*"],
       "@types/*": ["./src/types/*"],
       "@utils/*": ["./src/utils/*"],
-      "@pages/*": ["./src/pages/*"]
+      "@pages/*": ["./src/pages/*"],
+      "@imagens/*": ["../imagens/*"]
     }
   },
   "include": ["src"],

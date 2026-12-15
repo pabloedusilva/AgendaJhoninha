@@ -13,6 +13,7 @@
 import type { ReactNode } from 'react'
 import { useSaudeBackend } from './useSaudeBackend'
 import './TelaCarregamento.css'
+import { LOGO_NOME } from '@imagens/catalogo'
 
 export function TelaCarregamento({ children }: { children: ReactNode }) {
   const { estado, jaConectou, mostrarConteudo, tentarNovamente } =
@@ -38,7 +39,7 @@ export function TelaCarregamento({ children }: { children: ReactNode }) {
             <>
           <img
             className="tela-carregamento__logo tela-carregamento__revelar"
-            src="/assets/images/logos/jhoninhadocorte.png"
+            src={LOGO_NOME}
             alt="AgendaJhoninha"
             draggable={false}
           />

@@ -9,6 +9,7 @@ import {
   mensagemDeErro,
   obterPerfil,
 } from '../../lib/api'
+import { LOGO } from '@imagens/catalogo'
 
 interface BarbershopProfile {
   nome: string
@@ -356,8 +357,8 @@ export default function Profile() {
           // Mostra notificação de teste
           new Notification('Notificações Ativadas! 🔔', {
             body: 'Você receberá alertas sobre agendamentos e atualizações importantes.',
-            icon: '/assets/images/logos/logo.png',
-            badge: '/assets/images/logos/logo.png',
+            icon: LOGO,
+            badge: LOGO,
             tag: 'notifications-enabled',
             requireInteraction: false
           })

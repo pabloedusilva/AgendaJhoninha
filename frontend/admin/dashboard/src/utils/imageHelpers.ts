@@ -1,10 +1,13 @@
 /**
  * Image Helpers
- * Utilities for image handling and fallbacks
+ * Utilities for image handling and fallbacks.
+ * Os caminhos vêm do catálogo da pasta global de imagens
+ * (frontend/imagens/catalogo.ts), compartilhado com o app.
  */
+import { IMAGEM_PADRAO } from '@imagens/catalogo'
 
-// Default fallback image from public/assets/images/ui/
-export const DEFAULT_IMAGE = '/assets/images/ui/default.webp'
+// Imagem padrão da pasta global (mesma do app do cliente)
+export const DEFAULT_IMAGE = IMAGEM_PADRAO
 
 /**
  * Handle image loading errors by setting a default fallback image
@@ -12,7 +15,7 @@ export const DEFAULT_IMAGE = '/assets/images/ui/default.webp'
  */
 export const handleImageError = (e: React.SyntheticEvent<HTMLImageElement>) => {
   const target = e.target as HTMLImageElement
-  if (target.src !== DEFAULT_IMAGE) {
+  if (!target.src.endsWith(DEFAULT_IMAGE)) {
     target.src = DEFAULT_IMAGE
   }
 }

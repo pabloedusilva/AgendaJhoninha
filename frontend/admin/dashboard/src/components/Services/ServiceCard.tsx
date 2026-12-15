@@ -1,5 +1,6 @@
 import type { Service } from '../../types/service.types'
 import ImageWithFallback from '../ui/ImageWithFallback'
+import { urlImagemServico } from '@imagens/catalogo'
 
 interface ServiceCardProps {
   service: Service
@@ -15,7 +16,7 @@ export default function ServiceCard({ service, onEdit, onDelete }: ServiceCardPr
   return (
     <div className={`card card-hover group ${service.active ? '' : 'opacity-60 grayscale'}`}>
       <ImageWithFallback
-        src={service.image}
+        src={urlImagemServico(service.image)}
         alt={service.name}
         containerClassName="aspect-video mb-4 bg-surface"
         className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-300"

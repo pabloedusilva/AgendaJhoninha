@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import UserInfoModal from '@components/UserInfoModal'
 import { buscarAgendamentos, buscarLoja, invalidarCacheLoja, type Loja } from '@/servicos/api'
 import { handleImageError } from '../utils/imageHelpers'
+import { LOGO_NOME } from '@imagens/catalogo'
 
 const DIAS_DA_SEMANA = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado']
 
@@ -150,7 +151,7 @@ export default function HomePage() {
         {/* Logo do Barbeiro */}
         <div className="mx-auto mb-2">
           <img 
-            src="/assets/images/logos/jhoninhadocorte.png" 
+            src={LOGO_NOME} 
             alt="Logo Barbeiro" 
             className="barber-logo"
             onError={handleImageError}

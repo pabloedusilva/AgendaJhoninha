@@ -10,8 +10,9 @@ import {
   mensagemDeErro,
   type BarbeiroApi,
 } from '../../lib/api'
+import { IMAGEM_PADRAO } from '@imagens/catalogo'
 
-const FOTO_PADRAO = '/assets/images/defaults/default.webp'
+const FOTO_PADRAO = IMAGEM_PADRAO
 
 interface Professional {
   id: string

@@ -6,7 +6,7 @@ import Card from '@components/ui/Card'
 import Button from '@components/ui/Button'
 import Input from '@components/ui/Input'
 import ProfessionalsCarousel from '@components/ProfessionalsCarousel'
-import { getImageSrc, handleImageError } from '../utils/imageHelpers'
+import { getServiceImageSrc, handleImageError } from '../utils/imageHelpers'
 import {
   ErroApi,
   buscarBarbeiros,
@@ -371,7 +371,7 @@ export default function BookingPage() {
                   >
                     <div className="h-36 md:h-40 rounded-xl bg-surface border border-border mb-3 overflow-hidden">
                       <img
-                        src={getImageSrc(svc.imagemUrl)}
+                        src={getServiceImageSrc(svc.imagemUrl)}
                         alt={svc.nome}
                         className="w-full h-full object-cover"
                         loading="lazy"
