@@ -37,3 +37,25 @@ export const SERVICE_IMAGES = [
   '/assets/images/services/servico-tesoura-branco.jpg',
   '/assets/images/services/servico-tesoura-preto.jpg',
 ] as const
+
+/**
+ * Normaliza um valor gravado para o caminho canônico da galeria
+ * (aceita sem barra inicial, ./, query/hash e URL completa cujo
+ * caminho seja o da galeria). Fora da galeria, devolve null.
+ */
+export function normalizarImagemServico(valor?: string | null): string | null {
+  if (!valor) return null
+  let caminho = valor.trim().replace(/\\/g, '/')
+  try {
+    caminho = new URL(caminho).pathname
+  } catch {
+    caminho = caminho.split(/[?#]/)[0]
+  }
+  try {
+    caminho = decodeURIComponent(caminho)
+  } catch {
+    return null
+  }
+  caminho = `/${caminho.replace(/^\.?\/+/, '').replace(/\/{2,}/g, '/')}`.toLowerCase()
+  return (SERVICE_IMAGES as readonly string[]).includes(caminho) ? caminho : null
+}

@@ -9,7 +9,7 @@ import {
   type DadosServico,
   type ServicoApi,
 } from '../lib/api'
-import { SERVICE_IMAGES } from '../constants/serviceImages'
+import { SERVICE_IMAGES, normalizarImagemServico } from '../constants/serviceImages'
 
 function paraServicoUi(servico: ServicoApi): Service {
   return {
@@ -20,9 +20,7 @@ function paraServicoUi(servico: ServicoApi): Service {
     duration: servico.duracaoMinutos,
     // Só imagem da galeria: registro antigo fora dela volta para a
     // primeira da galeria, em vez de quebrar ao salvar a edição.
-    image: (SERVICE_IMAGES as readonly string[]).includes(servico.imagemUrl ?? '')
-      ? (servico.imagemUrl as string)
-      : SERVICE_IMAGES[0],
+    image: normalizarImagemServico(servico.imagemUrl) ?? SERVICE_IMAGES[0],
     active: servico.ativo,
   }
 }

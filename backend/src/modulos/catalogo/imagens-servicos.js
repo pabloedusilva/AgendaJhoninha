@@ -50,3 +50,33 @@ const GALERIA = new Set(IMAGENS_SERVICOS)
 
 /** Verdadeiro somente para imagens da galeria oficial. */
 export const ehImagemDaGaleria = (caminho) => GALERIA.has(caminho)
+
+/**
+ * Normaliza um valor já gravado (ou recebido) para o caminho
+ * canônico da galeria, ou devolve null se não for imagem dela.
+ *
+ * Aceita as variações legítimas que registros antigos podem ter:
+ * sem barra inicial, com ./, barras duplicadas ou invertidas,
+ * query/hash no fim e URL completa de qualquer origem cujo caminho
+ * seja exatamente o de uma imagem da galeria (a origem é descartada,
+ * então nenhuma URL externa é servida nem gravada). É isto que faz
+ * serviço antigo aparecer com a imagem escolhida, e não com a
+ * imagem padrão, sem precisar corrigir o banco na mão.
+ */
+export const normalizarImagemServico = (valor) => {
+  if (typeof valor !== 'string') return null
+  let caminho = valor.trim().replace(/\\/g, '/')
+  if (!caminho) return null
+  try {
+    caminho = new URL(caminho).pathname
+  } catch {
+    caminho = caminho.split(/[?#]/)[0]
+  }
+  try {
+    caminho = decodeURIComponent(caminho)
+  } catch {
+    return null
+  }
+  caminho = `/${caminho.replace(/^\.?\/+/, '').replace(/\/{2,}/g, '/')}`.toLowerCase()
+  return GALERIA.has(caminho) ? caminho : null
+}

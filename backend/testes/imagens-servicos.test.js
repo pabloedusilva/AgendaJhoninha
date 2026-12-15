@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 import { readdir } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { IMAGENS_SERVICOS, ehImagemDaGaleria } from '../src/modulos/catalogo/imagens-servicos.js'
+import { IMAGENS_SERVICOS, ehImagemDaGaleria, normalizarImagemServico } from '../src/modulos/catalogo/imagens-servicos.js'
 import { formatarServico } from '../src/modulos/catalogo/catalogo.servico.js'
 import { esquemaServico, esquemaAtualizarServico } from '../src/rotas/validacoes.js'
 
@@ -43,6 +43,23 @@ describe('imagens dos serviços', () => {
       assert.throws(() => esquemaServico.parse({ ...servicoValido, imagemUrl: invalida }), invalida)
       assert.throws(() => esquemaAtualizarServico.parse({ imagemUrl: invalida }), invalida)
     }
+  })
+
+  it('normaliza variações legítimas de registros antigos', () => {
+    const canonico = '/assets/images/services/servico-barba-preto.jpg'
+    for (const variante of [
+      canonico,
+      'assets/images/services/servico-barba-preto.jpg',
+      './assets/images/services/servico-barba-preto.jpg',
+      '//assets//images//services//servico-barba-preto.jpg',
+      `${canonico}?v=2`,
+      `https://agenda-jhoninha-admin.onrender.com${canonico}`,
+    ]) {
+      assert.equal(normalizarImagemServico(variante), canonico, variante)
+      assert.equal(esquemaServico.parse({ ...servicoValido, imagemUrl: variante }).imagemUrl, canonico)
+    }
+    assert.equal(normalizarImagemServico('https://exemplo.com/foto.jpg'), null)
+    assert.equal(normalizarImagemServico(null), null)
   })
 
   it('listagem pública entrega a imagem_url gravada', () => {

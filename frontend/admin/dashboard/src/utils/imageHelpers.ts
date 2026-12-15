@@ -3,8 +3,8 @@
  * Utilities for image handling and fallbacks
  */
 
-// Default fallback image from public/assets/images/ui/
-export const DEFAULT_IMAGE = '/assets/images/ui/default.webp'
+// Imagem padrão de public/assets/images/defaults/ (mesma do app)
+export const DEFAULT_IMAGE = '/assets/images/defaults/default.webp'
 
 /**
  * Handle image loading errors by setting a default fallback image

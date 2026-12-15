@@ -4,7 +4,7 @@
  */
 import { z } from 'zod'
 import { dataValida } from '../utilitarios/datas.js'
-import { ehImagemDaGaleria } from '../modulos/catalogo/imagens-servicos.js'
+import { normalizarImagemServico } from '../modulos/catalogo/imagens-servicos.js'
 
 export const uuid = z.string().uuid('Identificador inválido.')
 
@@ -84,7 +84,14 @@ export const esquemaServico = z.object({
   // URL externa ou arbitrária é aceita nem gravada no banco.
   imagemUrl: z
     .string()
-    .refine(ehImagemDaGaleria, 'Escolha uma imagem da galeria de serviços.')
+    .transform((valor, contexto) => {
+      const canonico = normalizarImagemServico(valor)
+      if (!canonico) {
+        contexto.addIssue({ code: 'custom', message: 'Escolha uma imagem da galeria de serviços.' })
+        return z.NEVER
+      }
+      return canonico
+    })
     .optional(),
   ordem: z.number().int().min(0).max(999).optional(),
 })

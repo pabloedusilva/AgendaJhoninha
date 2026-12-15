@@ -7,8 +7,7 @@
   "scripts": {
     "predev": "node scripts/copiar-imagens-servicos.mjs",
     "dev": "vite",
-    "prebuild": "node scripts/gerar-icones-pwa.mjs && node scripts/copiar-imagens-servicos.mjs",
-    "build": "tsc && vite build",
+    "build": "node scripts/gerar-icones-pwa.mjs && node scripts/copiar-imagens-servicos.mjs && tsc && vite build",
     "preview": "vite preview"
   },
   "dependencies": {

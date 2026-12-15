@@ -7,6 +7,7 @@ import { consultar, comTransacao } from '../../database/conexao.js'
 import { dataLocalDe, diaDaSemanaLocal, horaLocalDe, localParaUtc } from '../../utilitarios/datas.js'
 import { naoEncontrado } from '../../utilitarios/erros.js'
 import { cacheAplicacao } from '../../utilitarios/cache.js'
+import { normalizarImagemServico } from './imagens-servicos.js'
 
 // Leituras quentes e quase estáticas ficam em cache com tempos otimizados:
 // - Perfil/Loja: 5s (muda raramente mas precisa ser responsivo para toggles)
@@ -43,7 +44,9 @@ export const formatarServico = (linha) => ({
   precoCentavos: linha.preco_centavos,
   preco: linha.preco_centavos / 100,
   duracaoMinutos: linha.duracao_minutos,
-  imagemUrl: linha.imagem_url ?? undefined,
+  // Normaliza na saída: registro antigo em formato variante volta
+  // sempre no caminho canônico que os dois frontends servem.
+  imagemUrl: normalizarImagemServico(linha.imagem_url) ?? undefined,
   ativo: linha.ativo,
 })
 
