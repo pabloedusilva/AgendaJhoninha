@@ -101,7 +101,7 @@ export default function BookingsList() {
     return () => clearInterval(timer)
   }, [])
 
-  // Em andamento: do início do atendimento até o próximo começar
+  // Em andamento: somente durante a duração do serviço (início até o fim programado)
   const currentBooking = useMemo(() => {
     if (dataSelecionada !== hojeLocal()) return null
     return selecionarAgendamentoEmAndamento(bookings, agora)

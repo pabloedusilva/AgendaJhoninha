@@ -1,22 +1,29 @@
 /**
  * Regra do agendamento "em andamento" exibido no painel.
  *
- * Um agendamento confirmado entra em andamento no seu horário de
- * início e continua assim até o horário de início do próximo
- * agendamento válido do mesmo barbeiro — mesmo que a duração do
- * serviço termine antes. Exemplo: o corte das 12:00 fica em
- * andamento até as 13:00 quando o próximo atendimento é as 13:00;
- * as 13:00 em ponto, quem passa a estar em andamento é o próximo.
+ * Um agendamento confirmado fica em andamento somente durante o
+ * tempo aproximado do atendimento: do horário de início até o fim
+ * programado do serviço (início + duração). Exemplo: o atendimento
+ * das 13:00 com serviço de 45 minutos fica em andamento até as
+ * 13:45; depois disso o status sai, mesmo que o próximo atendimento
+ * seja só as 15:30. O próximo entra em andamento apenas quando
+ * chegar o horário dele, as 15:30.
  *
  * Casos de borda:
  * - Antes do início, o agendamento continua apenas agendado.
- * - Sem próximo agendamento válido, fica em andamento até o fim
- *   programado do serviço.
- * - Próximo cancelado ou com falta é ignorado: vale o próximo
- *   agendamento válido depois dele (confirmado ou já concluído).
+ * - Depois do fim programado, volta ao estado normal (agendado),
+ *   sem status de em andamento e sem inventar status novo.
+ * - Se o próximo agendamento válido do mesmo barbeiro começar
+ *   antes do fim programado (sobreposição), o andamento encerra
+ *   no início dele e quem passa a estar em andamento é o próximo.
+ * - Próximo cancelado ou com falta é ignorado: não encerra nem
+ *   estende o andamento de ninguém.
  * - Agendamentos de barbeiros diferentes não interferem entre si.
  * - Status manuais (concluído, cancelado, faltou) têm prioridade:
  *   nunca são exibidos como em andamento.
+ * - Sem fim programado válido (ausente, inválido ou anterior ao
+ *   início), não exibe em andamento: sem duração conhecida, o
+ *   seguro é não manter o status além do atendimento.
  *
  * Os instantes vêm em ISO (inicio/fim da API), então a comparação
  * é feita em milissegundos e não depende do fuso do navegador.
@@ -45,15 +52,22 @@ function fimProgramadoEmMs(agendamento: AgendamentoParaStatus): number {
 }
 
 /**
- * Até quando o agendamento fica em andamento: o início do próximo
- * agendamento válido do mesmo barbeiro ou, sem próximo, o fim
- * programado do serviço.
+ * Até quando o agendamento fica em andamento: o fim programado do
+ * serviço, limitado ao início do próximo agendamento válido do
+ * mesmo barbeiro quando ele começa antes desse fim.
  */
 function emAndamentoAteEmMs(
   agendamento: AgendamentoParaStatus,
   agendamentos: AgendamentoParaStatus[],
 ): number {
   const inicio = inicioEmMs(agendamento)
+  const fim = fimProgramadoEmMs(agendamento)
+
+  // Sem duração válida não há janela de andamento conhecida.
+  if (!Number.isFinite(inicio) || !Number.isFinite(fim) || fim <= inicio) {
+    return NaN
+  }
+
   const proximoInicio = agendamentos
     .filter(
       (outro) =>
@@ -66,8 +80,8 @@ function emAndamentoAteEmMs(
     .filter((outroInicio) => Number.isFinite(outroInicio) && outroInicio > inicio)
     .sort((a, b) => a - b)[0]
 
-  if (proximoInicio !== undefined) return proximoInicio
-  return fimProgramadoEmMs(agendamento)
+  if (proximoInicio !== undefined && proximoInicio < fim) return proximoInicio
+  return fim
 }
 
 /** Verdadeiro quando o agendamento está em andamento no instante dado. */

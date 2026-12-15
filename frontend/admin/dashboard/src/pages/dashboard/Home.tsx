@@ -59,7 +59,7 @@ export default function DashboardHome() {
     return () => clearInterval(timer)
   }, [])
 
-  // Em andamento: do início do atendimento até o próximo começar
+  // Em andamento: somente durante a duração do serviço (início até o fim programado)
   const currentBooking = useMemo(
     () => selecionarAgendamentoEmAndamento(bookings, now),
     [bookings, now],
