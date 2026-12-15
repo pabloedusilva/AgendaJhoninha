@@ -28,13 +28,16 @@ const sharp = requireDoFrontend('sharp')
 
 // Logo da pasta global; na transição, a das pastas antigas.
 const candidatosLogo = [
+  path.join(pastaGlobal, 'logos/logo.webp'),
   path.join(pastaGlobal, 'logos/logo.png'),
+  path.join(pastaFrontend, 'app/public/assets/images/logos/logo.webp'),
   path.join(pastaFrontend, 'app/public/assets/images/logos/logo.png'),
+  path.join(pastaFrontend, 'admin/dashboard/public/assets/images/logos/logo.webp'),
   path.join(pastaFrontend, 'admin/dashboard/public/assets/images/logos/logo.png'),
 ]
 const logo = candidatosLogo.find((candidato) => existsSync(candidato))
 if (!logo) {
-  throw new Error('Logo não encontrada em frontend/imagens/logos/logo.png')
+  throw new Error('Logo não encontrada em frontend/imagens/logos/logo.webp ou logo.png')
 }
 
 const destino = path.join(pastaGlobal, 'favicon')

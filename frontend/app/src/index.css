@@ -71,8 +71,8 @@
   left: 0;
   right: 0;
   height: 60vh;
-  /* Pasta global de imagens (frontend/imagens/background.png); ?v= fura cache antigo */
-  background-image: url('/assets/images/background.png?v=2');
+  /* Pasta global de imagens (frontend/imagens/background.webp); ?v= fura cache antigo */
+  background-image: url('/assets/images/background.webp?v=2');
   background-size: cover;
   background-position: center top;
   background-repeat: no-repeat;
@@ -209,19 +209,19 @@
 }
 
 .barber-logo { 
-  width: 340px; 
+  width: 240px; 
   height: auto; 
   object-fit: contain;
   filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.4));
 }
 @media (min-width: 768px) { 
   .barber-logo { 
-    width: 460px; 
+    width: 320px; 
   } 
 }
 @media (max-width: 480px) { 
   .barber-logo { 
-    width: 280px; 
+    width: 200px; 
   } 
 }
 

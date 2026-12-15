@@ -40,7 +40,7 @@ async function seed() {
 
     const { rows: barbeiros } = await cliente.query(
       `INSERT INTO barbeiros (nome, especialidade, foto_url, ordem)
-       SELECT 'Jhoninha do Corte', 'Barbeiro', '/assets/images/logos/jhoninhadocorte.png', 0
+       SELECT 'Jhoninha do Corte', 'Barbeiro', '/assets/images/logos/logo.webp', 0
         WHERE NOT EXISTS (SELECT 1 FROM barbeiros WHERE nome = 'Jhoninha do Corte')
        RETURNING id`,
     )

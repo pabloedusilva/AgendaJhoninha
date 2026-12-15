@@ -7,7 +7,7 @@ import { useNotifications } from '@barber/features/notifications/hooks/useNotifi
 import { useNavbarPreference } from '@barber/hooks/useNavbarPreference'
 import NavbarV2 from '@barber/components/layout/NavbarV2'
 import LogoutButton from '@auth/components/LogoutButton'
-import { LOGO_NOME } from '@imagens/catalogo'
+import { LOGO } from '@imagens/catalogo'
 
 export default function DashboardLayout() {
   const { navbarStyle } = useNavbarPreference()
@@ -111,7 +111,7 @@ export default function DashboardLayout() {
             <div className="w-full">
               <div className="relative w-full aspect-[16/9] overflow-hidden rounded-lg">
                 <img
-                  src={LOGO_NOME}
+                  src={LOGO}
                   alt="Jhoninha do Corte"
                   className="w-full h-full object-contain"
                 />
@@ -163,7 +163,7 @@ export default function DashboardLayout() {
             <div className="flex items-center gap-3 lg:hidden">
               <div className="w-24 h-10 overflow-hidden rounded-lg">
                 <img
-                  src={LOGO_NOME}
+                  src={LOGO}
                   alt="Jhoninha do Corte"
                   className="w-full h-full object-contain"
                 />
