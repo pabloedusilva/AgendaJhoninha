@@ -4,16 +4,20 @@
  * Exige access token JWT válido (HS256, issuer/audience, claims
  * conferidas) E sessão ainda válida no banco: administrador ativo,
  * versao_token igual à do token e família (sid) não encerrada e
- * dentro do prazo absoluto. É uma consulta por chave primária em
- * cada requisição administrativa — custo pequeno e justificado:
- * logout, troca de senha/usuário e desativação revogam o access
- * token imediatamente, em vez de ele valer até expirar (15 min).
+ * dentro do prazo absoluto. A conferência no banco tem cache de
+ * poucos segundos com coalescência (ver autenticacao.servico.js),
+ * para a rajada de requisições da dashboard não disputar o pool de
+ * conexões do Supabase; logout e troca de credenciais invalidam o
+ * cache na hora, então a revogação continua imediata em vez de o
+ * token valer até expirar (15 min).
  */
-import { consultar } from '../database/conexao.js'
-import { verificarAccessToken } from '../modulos/autenticacao/autenticacao.servico.js'
+import {
+  validarSessaoAccessToken,
+  verificarAccessToken,
+} from '../modulos/autenticacao/autenticacao.servico.js'
 import { ErroAplicacao, naoAutorizado } from '../utilitarios/erros.js'
 
-export async function exigirAdmin(requisicao, _resposta, proximo) {
+export async function exigirAdmin(requisicao, resposta, proximo) {
   const cabecalho = requisicao.get('authorization') ?? ''
   const partes = cabecalho.split(' ')
   if (partes.length !== 2 || partes[0] !== 'Bearer' || !partes[1]) {
@@ -26,28 +30,19 @@ export async function exigirAdmin(requisicao, _resposta, proximo) {
     return proximo(erro)
   }
   try {
-    const { rows } = await consultar(
-      `SELECT a.id, a.usuario, a.papel
-         FROM administradores a
-         JOIN familias_sessao f
-           ON f.id = $2 AND f.administrador_id = a.id
-        WHERE a.id = $1
-          AND a.ativo
-          AND a.versao_token = $3
-          AND f.encerrada_em IS NULL
-          AND f.expira_em > now()`,
-      [dados.sub, dados.sid, dados.versao_token],
-    )
-    if (!rows[0]) {
+    const administrador = await validarSessaoAccessToken(dados)
+    if (!administrador) {
       return proximo(naoAutorizado('Sessão expirada. Faça login novamente.'))
     }
-    requisicao.administrador = rows[0]
+    requisicao.administrador = administrador
     requisicao.familiaSessaoId = dados.sid
     return proximo()
   } catch (erro) {
-    // Migration de sessões pendente ou banco fora do ar: 503
-    // genérico, sem detalhe interno para o cliente.
+    // Migration de sessões pendente ou banco fora do ar/saturado:
+    // 503 genérico com Retry-After, sem detalhe interno para o
+    // cliente e sem derrubar a sessão (o painel tenta de novo).
     console.error('[autenticacao] Falha ao validar a sessão no banco:', erro.message)
+    resposta.set('Retry-After', '2')
     return proximo(
       new ErroAplicacao(
         503,

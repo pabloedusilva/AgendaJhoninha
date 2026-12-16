@@ -6,10 +6,12 @@
  * - access token JWT curto (15 min, HS256, issuer/audience fixos)
  *   enviado como Bearer e mantido somente em memória pelo painel.
  *   Carrega `sid` (família da sessão) e `versao_token`: o middleware
- *   confere os dois no banco (uma consulta indexada por requisição
- *   administrativa), então logout, troca de senha/usuário e
- *   desativação revogam o access token imediatamente, sem esperar
- *   os 15 minutos;
+ *   confere os dois no banco (consulta indexada, com cache de poucos
+ *   segundos e coalescência de chamadas simultâneas para a rajada da
+ *   dashboard não virar dezenas de consultas nem estourar o pool do
+ *   Supabase), então logout, troca de senha/usuário e desativação
+ *   revogam o access token imediatamente — essas operações invalidam
+ *   o cache na hora — sem esperar os 15 minutos;
  * - refresh token opaco (48 bytes aleatórios) em cookie httpOnly,
  *   com rotação a cada uso e somente o hash SHA-256 no banco;
  * - cada login cria uma FAMÍLIA de sessões (familias_sessao) com
@@ -141,6 +143,127 @@ export function verificarAccessToken(token) {
     dados.exp > dados.iat
   if (!valido) throw erroSessaoExpirada()
   return dados
+}
+
+// ---------------------------------------------------------------------
+// Validação da sessão do access token (cache curto + coalescência)
+// ---------------------------------------------------------------------
+
+// A dashboard dispara várias requisições administrativas em paralelo
+// e cada uma validava a sessão no banco: rajada de consultas iguais
+// disputando o pool enxuto (5 conexões) até a fila estourar o timeout
+// de conexão ("Connection terminated due to connection timeout").
+// A validação é a mesma para o mesmo (administrador, família,
+// versao_token), então o resultado fica em cache por poucos segundos
+// e chamadas simultâneas compartilham UMA consulta. A revogação
+// continua imediata neste processo: logout, troca de senha/usuário e
+// detecção de reuso invalidam o cache antes de responder, e a
+// geração impede uma consulta em andamento de repovoar o cache com
+// resultado anterior à revogação.
+const CACHE_VALIDACAO_SESSAO_MS = 5_000
+const MAXIMO_VALIDACOES_EM_CACHE = 200
+
+const cacheValidacaoSessao = new Map()
+const validacoesEmAndamento = new Map()
+let geracaoCacheValidacao = 0
+
+const chaveValidacao = (dados) =>
+  `${dados.sub}:${dados.sid}:${dados.versao_token}`
+
+/**
+ * Invalida validações em cache de um administrador (ou todas).
+ * Chamado após qualquer operação que revoga sessões, para o próximo
+ * uso do access token voltar a conferir o banco na hora.
+ */
+export function invalidarCacheValidacaoSessao(administradorId = null) {
+  geracaoCacheValidacao += 1
+  for (const chave of cacheValidacaoSessao.keys()) {
+    if (!administradorId || chave.startsWith(`${administradorId}:`)) {
+      cacheValidacaoSessao.delete(chave)
+    }
+  }
+}
+
+// Falhas transitórias de conexão (pooler reiniciando, conexão
+// derrubada, fila do pool): a consulta de validação é somente
+// leitura e idempotente, então uma única repetição curta resolve
+// sem derrubar a sessão do administrador.
+const CODIGOS_TRANSITORIOS = new Set(['08001', '08006', '57P03', '53300'])
+const erroTransitorioDeConexao = (erro) =>
+  CODIGOS_TRANSITORIOS.has(erro?.code) ||
+  /connection terminated|connection timeout|timeout expired/i.test(erro?.message ?? '')
+
+async function consultarValidacaoSessao(dados, consultarBanco) {
+  const executar = () =>
+    consultarBanco(
+      `SELECT a.id, a.usuario, a.papel, f.expira_em AS familia_expira_em
+         FROM administradores a
+         JOIN familias_sessao f
+           ON f.id = $2 AND f.administrador_id = a.id
+        WHERE a.id = $1
+          AND a.ativo
+          AND a.versao_token = $3
+          AND f.encerrada_em IS NULL
+          AND f.expira_em > now()`,
+      [dados.sub, dados.sid, dados.versao_token],
+    )
+  try {
+    return await executar()
+  } catch (erro) {
+    if (!erroTransitorioDeConexao(erro)) throw erro
+    await new Promise((resolver) => setTimeout(resolver, 200))
+    return executar()
+  }
+}
+
+/**
+ * Confere no banco se a sessão do access token continua válida:
+ * administrador ativo, versao_token igual e família não encerrada
+ * e dentro do prazo absoluto. Retorna o administrador ou null.
+ * Erro de banco é propagado (o middleware responde 503 genérico)
+ * e nunca fica em cache.
+ */
+export async function validarSessaoAccessToken(dados, consultarBanco = consultar) {
+  const chave = chaveValidacao(dados)
+  const agora = Date.now()
+  const emCache = cacheValidacaoSessao.get(chave)
+  if (emCache && emCache.expiraEm > agora) {
+    // O prazo absoluto da família manda mesmo dentro do cache.
+    if (emCache.administrador && emCache.familiaExpiraEm <= agora) return null
+    return emCache.administrador
+  }
+  if (emCache) cacheValidacaoSessao.delete(chave)
+
+  const pendente = validacoesEmAndamento.get(chave)
+  if (pendente) return pendente
+
+  const geracao = geracaoCacheValidacao
+  const promessa = (async () => {
+    const { rows } = await consultarValidacaoSessao(dados, consultarBanco)
+    const linha = rows[0] ?? null
+    const administrador = linha
+      ? { id: linha.id, usuario: linha.usuario, papel: linha.papel }
+      : null
+    // Só repovoa se nenhuma revogação invalidou o cache enquanto a
+    // consulta estava em andamento.
+    if (geracao === geracaoCacheValidacao) {
+      while (cacheValidacaoSessao.size >= MAXIMO_VALIDACOES_EM_CACHE) {
+        cacheValidacaoSessao.delete(cacheValidacaoSessao.keys().next().value)
+      }
+      cacheValidacaoSessao.set(chave, {
+        administrador,
+        familiaExpiraEm: linha ? new Date(linha.familia_expira_em).getTime() : 0,
+        expiraEm: Date.now() + CACHE_VALIDACAO_SESSAO_MS,
+      })
+    }
+    return administrador
+  })()
+  validacoesEmAndamento.set(chave, promessa)
+  try {
+    return await promessa
+  } finally {
+    validacoesEmAndamento.delete(chave)
+  }
 }
 
 // ---------------------------------------------------------------------
@@ -514,7 +637,10 @@ export async function renovarSessao(refreshToken) {
     return { reusoDetectado: true }
   })
 
-  if (resultado?.reusoDetectado) throw erroSessaoExpirada()
+  if (resultado?.reusoDetectado) {
+    invalidarCacheValidacaoSessao(localizada.administrador_id)
+    throw erroSessaoExpirada()
+  }
   return resultado
 }
 
@@ -543,6 +669,8 @@ export async function logout(refreshToken) {
     ])
     await encerrarFamilia(cliente, localizada.familia_id)
   })
+  // Access token da família encerrada não passa nem pelo cache.
+  invalidarCacheValidacaoSessao(localizada.administrador_id)
 }
 
 // ---------------------------------------------------------------------
@@ -587,7 +715,7 @@ async function executarAlteracaoConta(
   if (!refreshTokenAtual || !FORMATO_REFRESH.test(refreshTokenAtual)) {
     throw erroSessaoExpirada()
   }
-  return comTransacao(async (cliente) => {
+  const resultado = await comTransacao(async (cliente) => {
     const agora = await agoraDoBanco(cliente)
 
     const { rows: administradores } = await cliente.query(
@@ -661,6 +789,10 @@ async function executarAlteracaoConta(
       agora,
     )
   })
+  // versao_token mudou e as outras famílias foram encerradas:
+  // nenhum access token anterior passa pelo cache de validação.
+  invalidarCacheValidacaoSessao(administradorId)
+  return resultado
 }
 
 export async function trocarSenha(administradorId, senhaAtual, novaSenha, refreshTokenAtual) {
