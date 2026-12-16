@@ -15,21 +15,30 @@ export default defineConfig(({ mode }) => {
   return {
   plugins: [
     {
-      // Exibição do npm run dev: só título e domínio, vindos do .env.
+      // Exibição do npm run dev: só título e URL, vindos do .env.
       name: 'exibicao-terminal',
       apply: 'serve' as const,
       configureServer(servidor: any) {
         servidor.printUrls = () => {
-          const titulo = (env.VITE_APP_NOME || 'AgendaJhoninha - Dashboard').replace(/[\u0000-\u001f\u007f]/g, ' ')
-          const dominio = (env.VITE_APP_URL || servidor.resolvedUrls?.local?.[0] || '').replace(
+          const titulo = (env.VITE_APP_NOME || 'AgendaJhoninha - Dashboard')
+            .replace(/[\u0000-\u001f\u007f]/g, ' ')
+            .toUpperCase()
+          const url = (env.VITE_APP_URL || servidor.resolvedUrls?.local?.[0] || '').replace(
             /[\u0000-\u001f\u007f]/g,
             ' ',
           )
-          const linhas = [titulo, '', `Domínio      ${dominio}`]
-          const largura = Math.max(...linhas.map((linha) => linha.length)) + 2
+          const linhas = ['', `URL          ${url}`]
+          const largura = Math.max(titulo.length, ...linhas.map((linha) => linha.length)) + 2
+          // Título em maiúsculas e centralizado na caixa.
+          const margemTitulo = Math.max(largura - titulo.length, 0)
+          const tituloCentralizado =
+            ' '.repeat(Math.floor(margemTitulo / 2)) +
+            titulo +
+            ' '.repeat(Math.ceil(margemTitulo / 2))
           console.log(
             [
               `╔${'═'.repeat(largura)}╗`,
+              `║${tituloCentralizado}║`,
               ...linhas.map((linha) => `║ ${linha.padEnd(largura - 1)}║`),
               `╚${'═'.repeat(largura)}╝`,
             ].join('\n'),
