@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import { fileURLToPath } from 'url'
 import path from 'path'
@@ -8,8 +8,38 @@ import { imagensGlobais } from '../imagens/plugin-vite.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
-export default defineConfig({
-  plugins: [imagensGlobais(), react()],
+export default defineConfig(({ mode }) => {
+  // Título e URL pública vêm do .env (VITE_APP_NOME/VITE_APP_URL),
+  // nunca fixos no código: cada serviço é hospedado separadamente.
+  const env = loadEnv(mode, process.cwd(), '')
+  return {
+  plugins: [
+    {
+      // Exibição do npm run dev: só título e domínio, vindos do .env.
+      name: 'exibicao-terminal',
+      apply: 'serve' as const,
+      configureServer(servidor: any) {
+        servidor.printUrls = () => {
+          const titulo = (env.VITE_APP_NOME || 'AgendaJhoninha').replace(/[\u0000-\u001f\u007f]/g, ' ')
+          const dominio = (env.VITE_APP_URL || servidor.resolvedUrls?.local?.[0] || '').replace(
+            /[\u0000-\u001f\u007f]/g,
+            ' ',
+          )
+          const linhas = [titulo, '', `Domínio      ${dominio}`]
+          const largura = Math.max(...linhas.map((linha) => linha.length)) + 2
+          console.log(
+            [
+              `╔${'═'.repeat(largura)}╗`,
+              ...linhas.map((linha) => `║ ${linha.padEnd(largura - 1)}║`),
+              `╚${'═'.repeat(largura)}╝`,
+            ].join('\n'),
+          )
+        }
+      },
+    },
+    imagensGlobais(),
+    react(),
+  ],
   publicDir: 'public',
   resolve: {
     alias: {
@@ -38,4 +68,5 @@ export default defineConfig({
   build: {
     outDir: 'dist',
   },
+  }
 })

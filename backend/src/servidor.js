@@ -13,8 +13,13 @@ import { verificarEsquemaAutenticacao } from './modulos/autenticacao/autenticaca
 // antigo. Banco momentaneamente fora do ar é diferente: sobe, a
 // tela de carregamento aguarda e a autenticação responde 503
 // genérico até o banco voltar.
+// Estado do banco para o banner, reaproveitando a conferência do
+// esquema feita na subida: nenhuma consulta extra só para exibir.
+let bancoConectado = false
 try {
-  if (!(await verificarEsquemaAutenticacao())) {
+  const esquemaOk = await verificarEsquemaAutenticacao()
+  bancoConectado = true
+  if (!esquemaOk) {
     console.error(
       '[autenticacao] Migration de segurança de sessões pendente (004/006). ' +
         'Rode "npm run migrar" no backend antes de subir a API.',
@@ -23,14 +28,33 @@ try {
     process.exit(1)
   }
 } catch (erro) {
+  // Sem detalhe interno no log: só o estado, nunca host ou credencial.
   console.warn(
-    '[autenticacao] Não foi possível conferir o esquema de sessões na subida ' +
-      `(${erro.message}). A API sobe e a autenticação falha fechada até o banco responder.`,
+    '[autenticacao] Não foi possível conferir o esquema de sessões na subida. ' +
+      'A API sobe e a autenticação falha fechada até o banco responder.',
   )
 }
 
 const servidor = criarApp().listen(ambiente.PORT, () => {
-  console.log(`AgendaJhoninha - API ouvindo na porta ${ambiente.PORT} (${ambiente.NODE_ENV}).`)
+  // Exibição de inicialização organizada: só informações públicas
+  // vindas do .env, nunca segredo ou string de conexão do banco.
+  const linhas = [
+    `${ambiente.NOME_APLICACAO} - API`,
+    '',
+    `API          ${ambiente.URL_API}`,
+    `Cliente      ${ambiente.URL_APP_CLIENTE}`,
+    `Dashboard    ${ambiente.URL_DASHBOARD}`,
+    `Banco        ${bancoConectado ? '● conectado' : '○ desconectado'}`,
+    `Ambiente     ${ambiente.NODE_ENV} · porta ${ambiente.PORT}`,
+  ].map((linha) => linha.replace(/[\u0000-\u001f\u007f]/g, ' '))
+  const largura = Math.max(...linhas.map((linha) => linha.length)) + 2
+  console.log(
+    [
+      `╔${'═'.repeat(largura)}╗`,
+      ...linhas.map((linha) => `║ ${linha.padEnd(largura - 1)}║`),
+      `╚${'═'.repeat(largura)}╝`,
+    ].join('\n'),
+  )
   // Aviso de configuração que quebra a sessão persistente: em
   // produção, CORS_ORIGENS precisa conter as URLs reais do app e
   // do admin; só localhost significa variável não preenchida.

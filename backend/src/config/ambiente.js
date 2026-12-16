@@ -10,6 +10,25 @@ import { z } from 'zod'
 const esquemaAmbiente = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  // Identidade e endereços públicos dos três serviços, hospedados
+  // separadamente (API, app do cliente e dashboard). São essas URLs
+  // que conectam os aplicativos: alimentam o banner de inicialização
+  // e, sem CORS_ORIGENS explícito, a lista de origens permitidas.
+  // São valores públicos (não são segredo), mas mesmo assim vivem no
+  // .env/painel do Render, nunca fixos no código.
+  NOME_APLICACAO: z
+    .string()
+    .trim()
+    .min(1)
+    .max(60)
+    .regex(/^[^\u0000-\u001f\u007f]+$/, 'NOME_APLICACAO sem caracteres de controle')
+    .default('AgendaJhoninha'),
+  // Sem URL_API, em produção vale a URL que o próprio Render injeta
+  // (RENDER_EXTERNAL_URL); no desenvolvimento, localhost na porta.
+  URL_API: z.string().optional(),
+  RENDER_EXTERNAL_URL: z.string().optional(),
+  URL_APP_CLIENTE: z.string().default('http://localhost:5173'),
+  URL_DASHBOARD: z.string().default('http://localhost:5175'),
   DATABASE_URL: z.string().url('DATABASE_URL inválida'),
   DATABASE_CA_CERT: z.string().optional(),
   // Pool enxuto de propósito: a API roda numa instância só e o Supabase
@@ -38,14 +57,19 @@ const esquemaAmbiente = z.object({
   // Prazo da sessão sem "manter conectado" (cookie de sessão do
   // navegador; no servidor, expira neste teto de horas).
   SESSAO_CURTA_HORAS: z.coerce.number().int().min(1).max(12).default(12),
+  // Opcional: sem CORS_ORIGENS, as origens permitidas são derivadas
+  // de URL_APP_CLIENTE e URL_DASHBOARD, para a conexão entre os
+  // serviços ter uma fonte única no .env. Preenchido, ele prevalece.
   CORS_ORIGENS: z
     .string()
-    .default('http://localhost:5173,http://localhost:5175')
+    .optional()
     .transform((valor) =>
-      valor
-        .split(',')
-        .map((origem) => origem.trim().replace(/\/$/, ''))
-        .filter(Boolean),
+      valor === undefined
+        ? undefined
+        : valor
+            .split(',')
+            .map((origem) => origem.trim().replace(/\/$/, ''))
+            .filter(Boolean),
     ),
   // Proxy reverso (Render): só confiar em X-Forwarded-For/Proto
   // quando há proxy de verdade. Em produção ou no Render isso é
@@ -72,10 +96,12 @@ const esquemaAmbiente = z.object({
     )
     .optional(),
 }).superRefine((dados, contexto) => {
-  // Cada origem precisa ser exatamente esquema://host[:porta],
-  // sem caminho, consulta ou credenciais: é essa lista que decide
-  // CORS e a defesa CSRF das rotas de cookie.
-  for (const origem of dados.CORS_ORIGENS) {
+  // Cada URL pública e cada origem precisa ser exatamente
+  // esquema://host[:porta], sem caminho, consulta ou credenciais:
+  // é essa lista que decide CORS e a defesa CSRF das rotas de
+  // cookie, e as URLs alimentam o banner de inicialização.
+  const validarUrlPublica = (campo, valor) => {
+    const origem = valor.replace(/\/$/, '')
     let url
     try {
       url = new URL(origem)
@@ -91,19 +117,25 @@ const esquemaAmbiente = z.object({
     if (!formatoValido) {
       contexto.addIssue({
         code: z.ZodIssueCode.custom,
-        path: ['CORS_ORIGENS'],
-        message: `Origem inválida em CORS_ORIGENS: ${origem} (use https://dominio, sem caminho)`,
+        path: [campo],
+        message: `URL inválida em ${campo}: ${valor} (use https://dominio, sem caminho)`,
       })
-      continue
+      return
     }
     const local = ['localhost', '127.0.0.1', '::1'].includes(url.hostname)
     if (dados.NODE_ENV === 'production' && url.protocol !== 'https:' && !local) {
       contexto.addIssue({
         code: z.ZodIssueCode.custom,
-        path: ['CORS_ORIGENS'],
-        message: `Origem sem HTTPS em produção em CORS_ORIGENS: ${origem}`,
+        path: [campo],
+        message: `URL sem HTTPS em produção em ${campo}: ${valor}`,
       })
     }
+  }
+  for (const campo of ['URL_API', 'RENDER_EXTERNAL_URL', 'URL_APP_CLIENTE', 'URL_DASHBOARD']) {
+    if (dados[campo]) validarUrlPublica(campo, dados[campo])
+  }
+  for (const origem of dados.CORS_ORIGENS ?? []) {
+    validarUrlPublica('CORS_ORIGENS', origem)
   }
   const informadas = [dados.VAPID_PUBLIC_KEY, dados.VAPID_PRIVATE_KEY, dados.VAPID_SUBJECT].filter(
     Boolean,
@@ -127,8 +159,28 @@ if (!resultado.success) {
   throw new Error(`Variáveis de ambiente inválidas:\n${problemas}`)
 }
 
+const semBarraFinal = (valor) => valor.replace(/\/$/, '')
+
 export const ambiente = Object.freeze({
   ...resultado.data,
+  // URL pública da API: a do .env prevalece; sem ela, a que o
+  // Render injeta; no desenvolvimento, localhost na porta local.
+  URL_API: semBarraFinal(
+    resultado.data.URL_API ??
+      resultado.data.RENDER_EXTERNAL_URL ??
+      `http://localhost:${resultado.data.PORT}`,
+  ),
+  URL_APP_CLIENTE: semBarraFinal(resultado.data.URL_APP_CLIENTE),
+  URL_DASHBOARD: semBarraFinal(resultado.data.URL_DASHBOARD),
+  // Origens permitidas: CORS_ORIGENS explícito prevalece; sem ele,
+  // derivam das URLs dos dois frontends (fonte única no .env).
+  CORS_ORIGENS:
+    resultado.data.CORS_ORIGENS?.length > 0
+      ? resultado.data.CORS_ORIGENS
+      : [
+          semBarraFinal(resultado.data.URL_APP_CLIENTE),
+          semBarraFinal(resultado.data.URL_DASHBOARD),
+        ],
   producao: resultado.data.NODE_ENV === 'production',
   // Um único proxy confiável (Render). Fora dele, cabeçalhos
   // X-Forwarded-* de qualquer cliente são ignorados, para não
