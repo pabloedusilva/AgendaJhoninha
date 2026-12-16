@@ -5,10 +5,17 @@
  */
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
+import jwt from 'jsonwebtoken'
+import { randomUUID } from 'node:crypto'
 import {
+  cifrarSucessor,
+  decifrarSucessor,
+  emitirAccessToken,
   expiracaoNovaSessao,
   opcoesCookieRefresh,
+  verificarAccessToken,
 } from '../src/modulos/autenticacao/autenticacao.servico.js'
+import { exigirOrigemPermitida, origemPermitida } from '../src/middlewares/seguranca.js'
 import {
   esquemaLogin,
   esquemaTrocarSenha,
@@ -99,5 +106,102 @@ describe('validações de Minha conta e login', () => {
     }
     // Sem senha atual, não troca.
     assert.throws(() => esquemaTrocarUsuario.parse({ novoUsuario: 'valido' }))
+  })
+})
+
+
+describe('access token JWT', () => {
+  const administrador = {
+    id: randomUUID(),
+    usuario: 'jhoninha',
+    papel: 'admin',
+    versao_token: 3,
+  }
+  const familiaId = randomUUID()
+
+  it('emite HS256 com issuer, audience, sub, sid e versao_token', () => {
+    const token = emitirAccessToken(administrador, familiaId)
+    const dados = verificarAccessToken(token)
+    assert.equal(dados.sub, administrador.id)
+    assert.equal(dados.sid, familiaId)
+    assert.equal(dados.versao_token, 3)
+    assert.equal(dados.iss, 'agenda-jhoninha')
+    assert.equal(dados.aud, 'agenda-jhoninha-admin')
+    assert.ok(dados.exp - dados.iat <= 15 * 60)
+  })
+
+  it('rejeita assinatura inválida, expirado, issuer e audience errados', () => {
+    const base = {
+      sub: administrador.id,
+      usuario: 'jhoninha',
+      papel: 'admin',
+      sid: familiaId,
+      versao_token: 3,
+    }
+    const opcoes = {
+      algorithm: 'HS256',
+      expiresIn: '15m',
+      issuer: 'agenda-jhoninha',
+      audience: 'agenda-jhoninha-admin',
+    }
+    const casos = [
+      jwt.sign(base, 'segredo-errado-com-mais-de-32-caracteres', opcoes),
+      jwt.sign(base, process.env.JWT_SECRET, { ...opcoes, expiresIn: '-1s' }),
+      jwt.sign(base, process.env.JWT_SECRET, { ...opcoes, issuer: 'outro-emissor' }),
+      jwt.sign(base, process.env.JWT_SECRET, { ...opcoes, audience: 'outro-publico' }),
+      // Sem sid/versao_token (formato antigo): não vale mais.
+      jwt.sign(
+        { sub: administrador.id, usuario: 'jhoninha', papel: 'admin' },
+        process.env.JWT_SECRET,
+        opcoes,
+      ),
+      jwt.sign({ ...base, papel: 'cliente' }, process.env.JWT_SECRET, opcoes),
+      jwt.sign({ ...base, sub: 'nao-e-uuid' }, process.env.JWT_SECRET, opcoes),
+      'token.malformado',
+      '',
+    ]
+    for (const token of casos) {
+      assert.throws(
+        () => verificarAccessToken(token),
+        (erro) => erro.status === 401,
+      )
+    }
+  })
+})
+
+describe('sucessor cifrado da rotação', () => {
+  it('cifra com AES-GCM vinculado à família e nunca guarda o token puro', () => {
+    const familiaId = randomUUID()
+    const token = 'A'.repeat(64)
+    const cifrado = cifrarSucessor(token, familiaId)
+    assert.ok(!cifrado.includes(token))
+    assert.equal(decifrarSucessor(cifrado, familiaId), token)
+    // Outra família (outro AAD) ou texto adulterado: não decifra.
+    assert.equal(decifrarSucessor(cifrado, randomUUID()), null)
+    assert.equal(decifrarSucessor(`${cifrado}x`, familiaId), null)
+    assert.equal(decifrarSucessor('lixo', familiaId), null)
+  })
+})
+
+describe('Origin obrigatória nas rotas de cookie (CSRF)', () => {
+  const chamar = (origem) =>
+    new Promise((resolver) => {
+      exigirOrigemPermitida(
+        {
+          method: 'POST',
+          path: '/api/admin/autenticacao/renovar',
+          get: (nome) => (nome === 'origin' ? origem : undefined),
+        },
+        {},
+        (erro) => resolver(erro ?? null),
+      )
+    })
+
+  it('aceita só origem da allowlist; ausente ou desconhecida dá 403', async () => {
+    assert.equal(origemPermitida('http://localhost:5173'), true)
+    assert.equal(await chamar('http://localhost:5173'), null)
+    assert.equal((await chamar('https://site-malicioso.example'))?.status, 403)
+    assert.equal((await chamar(undefined))?.status, 403)
+    assert.equal((await chamar('http://localhost:5173/caminho'))?.status, 403)
   })
 })

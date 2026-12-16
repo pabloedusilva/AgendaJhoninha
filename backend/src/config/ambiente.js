@@ -21,13 +21,23 @@ const esquemaAmbiente = z.object({
   // pelo banco e devolve a conexão ao pool em vez de segurá-la.
   DATABASE_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(60_000).default(10_000),
   JWT_SECRET: z.string().min(32, 'JWT_SECRET deve ter pelo menos 32 caracteres'),
-  JWT_EXPIRA_EM: z.string().default('15m'),
+  // Access token curto por desenho: no máximo 15 minutos, mesmo se
+  // a variável for preenchida errada no painel.
+  JWT_EXPIRA_EM: z
+    .string()
+    .default('15m')
+    .refine((valor) => {
+      const casamento = /^(\d+)(s|m)$/.exec(valor)
+      if (!casamento) return false
+      const segundos = Number(casamento[1]) * (casamento[2] === 'm' ? 60 : 1)
+      return segundos >= 60 && segundos <= 15 * 60
+    }, 'JWT_EXPIRA_EM deve ser de 60s a 15m (ex.: 15m)'),
   // Prazo absoluto da sessão com "manter conectado" (cookie
   // persistente). A rotação do refresh não estende esse prazo.
-  REFRESH_TOKEN_DIAS: z.coerce.number().int().min(1).max(90).default(30),
+  REFRESH_TOKEN_DIAS: z.coerce.number().int().min(1).max(30).default(30),
   // Prazo da sessão sem "manter conectado" (cookie de sessão do
   // navegador; no servidor, expira neste teto de horas).
-  SESSAO_CURTA_HORAS: z.coerce.number().int().min(1).max(24).default(12),
+  SESSAO_CURTA_HORAS: z.coerce.number().int().min(1).max(12).default(12),
   CORS_ORIGENS: z
     .string()
     .default('http://localhost:5173,http://localhost:5175')
@@ -37,6 +47,11 @@ const esquemaAmbiente = z.object({
         .map((origem) => origem.trim().replace(/\/$/, ''))
         .filter(Boolean),
     ),
+  // Proxy reverso (Render): só confiar em X-Forwarded-For/Proto
+  // quando há proxy de verdade. Em produção ou no Render isso é
+  // ligado automaticamente; TRUST_PROXY=true/false força o valor.
+  TRUST_PROXY: z.enum(['true', 'false']).optional(),
+  RENDER: z.string().optional(),
   FUSO_HORARIO: z.string().default('America/Sao_Paulo'),
   // Notificações push (Web Push/VAPID). Opcionais: sem as três, a API
   // sobe normalmente e apenas não envia push. A chave privada é segredo
@@ -57,6 +72,39 @@ const esquemaAmbiente = z.object({
     )
     .optional(),
 }).superRefine((dados, contexto) => {
+  // Cada origem precisa ser exatamente esquema://host[:porta],
+  // sem caminho, consulta ou credenciais: é essa lista que decide
+  // CORS e a defesa CSRF das rotas de cookie.
+  for (const origem of dados.CORS_ORIGENS) {
+    let url
+    try {
+      url = new URL(origem)
+    } catch {
+      url = null
+    }
+    const formatoValido =
+      url &&
+      (url.protocol === 'https:' || url.protocol === 'http:') &&
+      url.origin === origem &&
+      !url.username &&
+      !url.password
+    if (!formatoValido) {
+      contexto.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['CORS_ORIGENS'],
+        message: `Origem inválida em CORS_ORIGENS: ${origem} (use https://dominio, sem caminho)`,
+      })
+      continue
+    }
+    const local = ['localhost', '127.0.0.1', '::1'].includes(url.hostname)
+    if (dados.NODE_ENV === 'production' && url.protocol !== 'https:' && !local) {
+      contexto.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['CORS_ORIGENS'],
+        message: `Origem sem HTTPS em produção em CORS_ORIGENS: ${origem}`,
+      })
+    }
+  }
   const informadas = [dados.VAPID_PUBLIC_KEY, dados.VAPID_PRIVATE_KEY, dados.VAPID_SUBJECT].filter(
     Boolean,
   ).length
@@ -82,4 +130,11 @@ if (!resultado.success) {
 export const ambiente = Object.freeze({
   ...resultado.data,
   producao: resultado.data.NODE_ENV === 'production',
+  // Um único proxy confiável (Render). Fora dele, cabeçalhos
+  // X-Forwarded-* de qualquer cliente são ignorados, para não
+  // forjar IP (rate limit) nem HTTPS (cookie) em desenvolvimento.
+  confiarProxy:
+    resultado.data.TRUST_PROXY !== undefined
+      ? resultado.data.TRUST_PROXY === 'true'
+      : resultado.data.NODE_ENV === 'production' || resultado.data.RENDER === 'true',
 })

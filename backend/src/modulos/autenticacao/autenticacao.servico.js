@@ -1,55 +1,151 @@
 /**
  * Autenticação do administrador.
  *
- * - Senha guardada apenas como hash bcrypt (custo 12);
- * - access token JWT curto (15 min) enviado como Bearer e mantido
- *   somente em memória pelo painel;
- * - refresh token opaco em cookie httpOnly, com rotação a cada uso
- *   e somente o hash SHA-256 guardado no banco;
- * - "manter conectado": cookie persistente por até
- *   REFRESH_TOKEN_DIAS (padrão 30 dias, prazo absoluto desde o
- *   login). Sem a opção, o cookie é de sessão do navegador e a
- *   sessão no servidor expira em SESSAO_CURTA_HORAS (padrão 12h);
- * - cada login cria uma "família" de sessões: a rotação troca o
- *   token dentro da mesma família e do mesmo prazo absoluto, sem
- *   estender a validade a cada uso;
- * - tolerância curta (30s) para corrida de renovação: atualizar a
- *   página ou abrir duas abas pode apresentar o token recém-
- *   substituído; se a família ainda tem sessão ativa, emite um
- *   novo token em vez de deslogar. Logout e troca de senha/
- *   usuário revogam as demais famílias, então essa tolerância
- *   nunca ressuscita uma sessão encerrada de verdade;
- * - trocar senha ou usuário exige a senha atual, revoga as OUTRAS
- *   sessões e mantém a sessão atual válida (com rotação);
- * - mensagens de erro genéricas no login, sem revelar se o
- *   usuário existe; comparação de senha executada mesmo para
- *   usuário inexistente, para não vazar pelo tempo de resposta.
+ * Arquitetura de sessões (migration 006 obrigatória):
+ * - senha guardada apenas como hash bcrypt (custo 12);
+ * - access token JWT curto (15 min, HS256, issuer/audience fixos)
+ *   enviado como Bearer e mantido somente em memória pelo painel.
+ *   Carrega `sid` (família da sessão) e `versao_token`: o middleware
+ *   confere os dois no banco (uma consulta indexada por requisição
+ *   administrativa), então logout, troca de senha/usuário e
+ *   desativação revogam o access token imediatamente, sem esperar
+ *   os 15 minutos;
+ * - refresh token opaco (48 bytes aleatórios) em cookie httpOnly,
+ *   com rotação a cada uso e somente o hash SHA-256 no banco;
+ * - cada login cria uma FAMÍLIA de sessões (familias_sessao) com
+ *   prazo absoluto e persistência próprios. "Manter conectado":
+ *   até REFRESH_TOKEN_DIAS (padrão 30 dias). Sem a opção: cookie de
+ *   sessão do navegador e prazo de SESSAO_CURTA_HORAS (padrão 12h).
+ *   A rotação nunca estende o prazo absoluto;
+ * - famílias são isoladas: logout encerra a família inteira de
+ *   forma definitiva e nenhuma outra sessão do administrador pode
+ *   justificar a renovação de um token revogado;
+ * - concorrência (F5, duas abas, requisições duplicadas): todas as
+ *   operações que alteram uma família seguem a mesma ordem de
+ *   bloqueios em transação — administrador, família(s), sessões —
+ *   para não haver deadlock nem token ativo após logout/troca de
+ *   credenciais. A rotação é idempotente na janela de 30s: o token
+ *   substituído guarda o sucessor cifrado (AES-256-GCM) só até o
+ *   fim da janela, e requisições duplicadas recebem exatamente o
+ *   mesmo cookie novo, sem rotações incompatíveis;
+ * - reuso de token revogado fora dessa janela (ou sem sucessor
+ *   válido) é tratado como possível roubo: a família inteira é
+ *   encerrada e a renovação falha;
+ * - trocar senha ou usuário exige a senha atual E um refresh token
+ *   atual válido da sessão que será preservada. Sem isso, nada é
+ *   alterado e nenhuma sessão nova é criada silenciosamente. Com
+ *   isso, as outras famílias são encerradas, a atual é rotacionada
+ *   (mesma família, mesmo prazo) e versao_token é incrementada;
+ * - mensagens de erro genéricas no login, sem revelar se o usuário
+ *   existe; comparação bcrypt executada mesmo para usuário
+ *   inexistente, para não vazar pelo tempo de resposta.
+ *
+ * Se a migration 006 (que inclui a 004) estiver pendente, a
+ * autenticação falha de forma controlada com 503 genérico e o
+ * servidor não sobe: não existe fallback para o esquema antigo.
  */
 import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  hkdfSync,
+  randomBytes,
+  randomUUID,
+} from 'node:crypto'
 import { ambiente } from '../../config/ambiente.js'
 import { consultar, comTransacao } from '../../database/conexao.js'
 import { ErroAplicacao, conflito, naoAutorizado, requisicaoInvalida } from '../../utilitarios/erros.js'
 
 export const NOME_COOKIE_REFRESH = 'agenda_refresh'
 
-// Janela para aceitar o token recém-substituído numa corrida de
-// renovação (F5, duas abas). Curta de propósito.
+// Janela para requisições duplicadas apresentarem o token recém-
+// substituído (F5, duas abas) e receberem o mesmo sucessor.
 export const TOLERANCIA_ROTACAO_MS = 30_000
+
+const EMISSOR_JWT = 'agenda-jhoninha'
+const AUDIENCIA_JWT = 'agenda-jhoninha-admin'
+const FORMATO_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const FORMATO_REFRESH = /^[A-Za-z0-9_-]{43,128}$/
 
 // Hash descartável para igualar o tempo de resposta do login.
 const HASH_FALSO = bcrypt.hashSync('senha-descartavel-para-tempo-constante', 12)
 
 const hashDoToken = (token) => createHash('sha256').update(token).digest('hex')
 
-function emitirAccessToken(administrador) {
+const erroSessaoExpirada = () => naoAutorizado('Sessão expirada. Faça login novamente.')
+const erroServicoIndisponivel = () =>
+  new ErroAplicacao(
+    503,
+    'servico_indisponivel',
+    'Serviço indisponível no momento. Tente novamente em instantes.',
+  )
+
+// ---------------------------------------------------------------------
+// Access token (JWT)
+// ---------------------------------------------------------------------
+
+export function emitirAccessToken(administrador, familiaId) {
   return jwt.sign(
-    { sub: administrador.id, usuario: administrador.usuario, papel: administrador.papel },
+    {
+      sub: String(administrador.id),
+      usuario: administrador.usuario,
+      papel: administrador.papel,
+      sid: familiaId,
+      versao_token: Number(administrador.versao_token ?? 1),
+    },
     ambiente.JWT_SECRET,
-    { expiresIn: ambiente.JWT_EXPIRA_EM, issuer: 'agenda-jhoninha', audience: 'agenda-jhoninha-admin' },
+    {
+      algorithm: 'HS256',
+      expiresIn: ambiente.JWT_EXPIRA_EM,
+      issuer: EMISSOR_JWT,
+      audience: AUDIENCIA_JWT,
+      jwtid: randomUUID(),
+    },
   )
 }
+
+/**
+ * Valida assinatura, algoritmo, expiração, issuer, audience e o
+ * formato das claims. Lança erro genérico para qualquer token
+ * malformado ou com claims inválidas.
+ */
+export function verificarAccessToken(token) {
+  if (typeof token !== 'string' || token.length === 0 || token.length > 4096) {
+    throw erroSessaoExpirada()
+  }
+  let dados
+  try {
+    dados = jwt.verify(token, ambiente.JWT_SECRET, {
+      algorithms: ['HS256'],
+      issuer: EMISSOR_JWT,
+      audience: AUDIENCIA_JWT,
+    })
+  } catch {
+    throw erroSessaoExpirada()
+  }
+  const valido =
+    typeof dados.sub === 'string' &&
+    FORMATO_UUID.test(dados.sub) &&
+    typeof dados.sid === 'string' &&
+    FORMATO_UUID.test(dados.sid) &&
+    dados.papel === 'admin' &&
+    typeof dados.usuario === 'string' &&
+    dados.usuario.length >= 1 &&
+    dados.usuario.length <= 60 &&
+    Number.isInteger(dados.versao_token) &&
+    dados.versao_token >= 1 &&
+    Number.isFinite(dados.iat) &&
+    Number.isFinite(dados.exp) &&
+    dados.exp > dados.iat
+  if (!valido) throw erroSessaoExpirada()
+  return dados
+}
+
+// ---------------------------------------------------------------------
+// Cookie e prazos
+// ---------------------------------------------------------------------
 
 /** Prazo absoluto de uma sessão nova, conforme "manter conectado". */
 export function expiracaoNovaSessao(manterConectado, agora = Date.now()) {
@@ -75,9 +171,9 @@ export function opcoesCookieRefresh({ persistente = true, expiraEm = null, requi
     httpOnly: true,
     secure: crossSite,
     // Frontend e backend em domínios diferentes no Render exigem
-    // SameSite=None; a defesa CSRF é a verificação de Origin.
-    // Partitioned (CHIPS) mantém o cookie utilizável mesmo com
-    // cookies de terceiros bloqueados no navegador.
+    // SameSite=None; a defesa CSRF é a verificação rigorosa de
+    // Origin nas rotas de cookie. Partitioned (CHIPS) mantém o
+    // cookie utilizável mesmo com cookies de terceiros bloqueados.
     sameSite: crossSite ? 'none' : 'lax',
     ...(crossSite ? { partitioned: true } : {}),
     path: '/api/admin/autenticacao',
@@ -91,78 +187,106 @@ export function opcoesCookieRefresh({ persistente = true, expiraEm = null, requi
   return opcoes
 }
 
-// A migration 004 adiciona familia_id/persistente/ultimo_uso_em.
-// Se o deploy subir antes dela, a sessão NÃO pode quebrar com erro
-// 500 (login e F5 cairiam): detecta o esquema uma vez, avisa no log
-// e usa as colunas antigas até a migration rodar. A segurança não
-// muda: token opaco no cookie httpOnly, só o hash no banco.
-let esquemaNovoSessoes = null
-let avisouEsquemaAntigo = false
+// ---------------------------------------------------------------------
+// Esquema obrigatório (migrations 004 + 006)
+// ---------------------------------------------------------------------
 
-async function esquemaSessoesAtualizado() {
-  if (esquemaNovoSessoes !== null) return esquemaNovoSessoes
+let esquemaConfirmado = false
+let avisouEsquemaPendente = false
+
+/**
+ * Confere se o banco já tem o esquema seguro de sessões.
+ * Retorna true/false; erro de conexão é propagado para o chamador
+ * decidir (na subida do servidor, conexão fora do ar não é o mesmo
+ * que migration pendente).
+ */
+export async function verificarEsquemaAutenticacao() {
+  if (esquemaConfirmado) return true
+  const { rows } = await consultar(
+    `SELECT
+       to_regclass('public.familias_sessao') IS NOT NULL AS tabela_familias,
+       EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_name = 'administradores' AND column_name = 'versao_token')
+         AS versao_token,
+       (SELECT count(*)::int FROM information_schema.columns
+         WHERE table_name = 'sessoes_refresh'
+           AND column_name IN ('familia_id', 'persistente', 'ultimo_uso_em',
+                               'sucessor_token_cifrado', 'sucessor_expira_em')) AS colunas_sessoes`,
+  )
+  const ok =
+    rows[0]?.tabela_familias === true &&
+    rows[0]?.versao_token === true &&
+    rows[0]?.colunas_sessoes === 5
+  if (ok) esquemaConfirmado = true
+  return ok
+}
+
+async function exigirEsquemaAutenticacao() {
+  let ok
   try {
-    const { rows } = await consultar(
-      `SELECT count(*)::int AS total FROM information_schema.columns
-        WHERE table_name = 'sessoes_refresh'
-          AND column_name IN ('familia_id', 'persistente', 'ultimo_uso_em')`,
-    )
-    esquemaNovoSessoes = rows[0]?.total === 3
+    ok = await verificarEsquemaAutenticacao()
+  } catch (erro) {
+    console.error('[autenticacao] Falha ao conferir o esquema de sessões:', erro.message)
+    throw erroServicoIndisponivel()
+  }
+  if (!ok) {
+    if (!avisouEsquemaPendente) {
+      avisouEsquemaPendente = true
+      console.error(
+        '[autenticacao] Migration de segurança de sessões pendente (004/006): ' +
+          'autenticação bloqueada até rodar "npm run migrar" no backend.',
+      )
+    }
+    throw erroServicoIndisponivel()
+  }
+}
+
+// ---------------------------------------------------------------------
+// Sucessor cifrado (idempotência da rotação)
+// ---------------------------------------------------------------------
+
+// Chave derivada do segredo do servidor com separação de domínio:
+// nunca é a própria JWT_SECRET nem sai do processo.
+const CHAVE_SUCESSOR = Buffer.from(
+  hkdfSync('sha256', ambiente.JWT_SECRET, 'agenda-jhoninha', 'refresh-sucessor-v1', 32),
+)
+
+export function cifrarSucessor(token, familiaId) {
+  const iv = randomBytes(12)
+  const cifra = createCipheriv('aes-256-gcm', CHAVE_SUCESSOR, iv)
+  cifra.setAAD(Buffer.from(familiaId))
+  const dados = Buffer.concat([cifra.update(token, 'utf8'), cifra.final()])
+  const tag = cifra.getAuthTag()
+  return ['v1', iv.toString('base64url'), tag.toString('base64url'), dados.toString('base64url')].join('.')
+}
+
+export function decifrarSucessor(texto, familiaId) {
+  try {
+    const [versao, iv, tag, dados] = String(texto).split('.')
+    if (versao !== 'v1' || !iv || !tag || !dados) return null
+    const decifra = createDecipheriv('aes-256-gcm', CHAVE_SUCESSOR, Buffer.from(iv, 'base64url'))
+    decifra.setAAD(Buffer.from(familiaId))
+    decifra.setAuthTag(Buffer.from(tag, 'base64url'))
+    const token = Buffer.concat([
+      decifra.update(Buffer.from(dados, 'base64url')),
+      decifra.final(),
+    ]).toString('utf8')
+    return FORMATO_REFRESH.test(token) ? token : null
   } catch {
-    // Sem conseguir conferir, assume o esquema novo e deixa o erro
-    // real aparecer na consulta da sessão, sem mascarar falha.
-    return true
+    return null
   }
-  if (!esquemaNovoSessoes && !avisouEsquemaAntigo) {
-    avisouEsquemaAntigo = true
-    console.warn(
-      '[autenticacao] Migration 004 ainda não aplicada no banco: ' +
-        'sessão funcionando no esquema antigo. Rode "npm run migrar" no backend.',
-    )
-  }
-  return esquemaNovoSessoes
 }
 
-async function criarSessao(executor, administradorId, { persistente, expiraEm, familiaId }) {
-  const token = randomBytes(48).toString('base64url')
-  // Insere a sessão nova e, na mesma consulta, limpa as sessões
-  // expiradas/revogadas antigas do admin: a tabela não cresce sem
-  // limite e nenhuma consulta extra é necessária.
-  if (await esquemaSessoesAtualizado()) {
-    await executor.query(
-      `WITH nova AS (
-         INSERT INTO sessoes_refresh
-           (administrador_id, token_hash, expira_em, persistente, familia_id, ultimo_uso_em)
-         VALUES ($1, $2, $3, $4, $5, now()) RETURNING id
-       )
-       DELETE FROM sessoes_refresh
-        WHERE administrador_id = $1
-          AND id NOT IN (SELECT id FROM nova)
-          AND (expira_em <= now() OR revogada_em < now() - INTERVAL '30 days')`,
-      [administradorId, hashDoToken(token), expiraEm, persistente, familiaId],
-    )
-  } else {
-    await executor.query(
-      `WITH nova AS (
-         INSERT INTO sessoes_refresh (administrador_id, token_hash, expira_em)
-         VALUES ($1, $2, $3) RETURNING id
-       )
-       DELETE FROM sessoes_refresh
-        WHERE administrador_id = $1
-          AND id NOT IN (SELECT id FROM nova)
-          AND (expira_em <= now() OR revogada_em < now() - INTERVAL '30 days')`,
-      [administradorId, hashDoToken(token), expiraEm],
-    )
-  }
-  return token
-}
+// ---------------------------------------------------------------------
+// Famílias e sessões (sempre dentro de transação, com bloqueios)
+// ---------------------------------------------------------------------
 
-function montarSessao(administrador, refreshToken, persistente, expiraEm) {
+function montarSessao(administrador, refreshToken, familia) {
   return {
-    accessToken: emitirAccessToken(administrador),
+    accessToken: emitirAccessToken(administrador, familia.id),
     refreshToken,
-    persistente,
-    expiraEm,
+    persistente: familia.persistente,
+    expiraEm: familia.expira_em,
     administrador: {
       id: administrador.id,
       usuario: administrador.usuario,
@@ -171,153 +295,266 @@ function montarSessao(administrador, refreshToken, persistente, expiraEm) {
   }
 }
 
-export async function login(usuario, senha, { manterConectado = false } = {}) {
+async function inserirSessao(cliente, administradorId, familia) {
+  const token = randomBytes(48).toString('base64url')
+  await cliente.query(
+    `INSERT INTO sessoes_refresh
+       (administrador_id, familia_id, token_hash, expira_em, persistente, ultimo_uso_em)
+     VALUES ($1, $2, $3, $4, $5, now())`,
+    [administradorId, familia.id, hashDoToken(token), familia.expira_em, familia.persistente],
+  )
+  return token
+}
+
+/** Cria família + primeira sessão (login). */
+async function criarFamiliaESessao(cliente, administrador, persistente, expiraEm) {
+  const { rows } = await cliente.query(
+    `INSERT INTO familias_sessao (id, administrador_id, persistente, expira_em)
+     VALUES ($1, $2, $3, $4)
+     RETURNING id, persistente, expira_em`,
+    [randomUUID(), administrador.id, persistente, expiraEm],
+  )
+  const familia = rows[0]
+  const refreshToken = await inserirSessao(cliente, administrador.id, familia)
+  // Limpeza segura e rara (só no login): sucessores cifrados já
+  // vencidos somem e sessões expiradas há mais de 180 dias são
+  // removidas. O histórico recente de revogações é preservado para
+  // auditoria e para a detecção de reuso.
+  await cliente.query(
+    `UPDATE sessoes_refresh
+        SET sucessor_token_cifrado = NULL, sucessor_expira_em = NULL
+      WHERE administrador_id = $1 AND sucessor_expira_em <= now()`,
+    [administrador.id],
+  )
+  await cliente.query(
+    `DELETE FROM sessoes_refresh
+      WHERE administrador_id = $1 AND expira_em < now() - INTERVAL '180 days'`,
+    [administrador.id],
+  )
+  return montarSessao(administrador, refreshToken, familia)
+}
+
+/**
+ * Rotaciona dentro da família: revoga o token atual, emite o
+ * sucessor e guarda o sucessor cifrado na linha revogada só pela
+ * janela de concorrência.
+ */
+async function rotacionarSessao(cliente, administrador, familia, sessaoAtual, agora) {
+  const novoToken = await inserirSessao(cliente, administrador.id, familia)
+  await cliente.query(
+    `UPDATE sessoes_refresh
+        SET revogada_em = now(), ultimo_uso_em = now(),
+            sucessor_token_cifrado = $2,
+            sucessor_expira_em = $3
+      WHERE id = $1`,
+    [
+      sessaoAtual.id,
+      cifrarSucessor(novoToken, familia.id),
+      new Date(agora.getTime() + TOLERANCIA_ROTACAO_MS),
+    ],
+  )
+  return montarSessao(administrador, novoToken, familia)
+}
+
+/** Encerra a família de forma definitiva (logout/reuso/troca). */
+async function encerrarFamilia(cliente, familiaId) {
+  await cliente.query(
+    `UPDATE familias_sessao SET encerrada_em = now()
+      WHERE id = $1 AND encerrada_em IS NULL`,
+    [familiaId],
+  )
+  await cliente.query(
+    `UPDATE sessoes_refresh
+        SET revogada_em = COALESCE(revogada_em, now()),
+            sucessor_token_cifrado = NULL,
+            sucessor_expira_em = NULL
+      WHERE familia_id = $1`,
+    [familiaId],
+  )
+}
+
+async function agoraDoBanco(cliente) {
+  const { rows } = await cliente.query('SELECT now() AS agora')
+  return new Date(rows[0].agora)
+}
+
+/** Localiza família/administrador de um refresh token (sem bloquear). */
+async function localizarSessao(refreshToken) {
+  if (!refreshToken || !FORMATO_REFRESH.test(refreshToken)) return null
   const { rows } = await consultar(
-    `SELECT id, usuario, senha_hash, papel, ativo
+    `SELECT administrador_id, familia_id FROM sessoes_refresh WHERE token_hash = $1`,
+    [hashDoToken(refreshToken)],
+  )
+  return rows[0] ?? null
+}
+
+// ---------------------------------------------------------------------
+// Login
+// ---------------------------------------------------------------------
+
+export async function login(usuario, senha, { manterConectado = false } = {}) {
+  await exigirEsquemaAutenticacao()
+  const { rows } = await consultar(
+    `SELECT id, usuario, senha_hash, papel, ativo, versao_token
        FROM administradores
       WHERE lower(usuario) = lower($1)`,
     [usuario],
   )
   const administrador = rows[0]
+  // Comparação executada mesmo sem usuário (hash descartável) e
+  // resposta genérica idêntica para usuário inexistente, inativo
+  // ou senha errada.
   const senhaConfere = await bcrypt.compare(senha, administrador?.senha_hash ?? HASH_FALSO)
   if (!administrador || !administrador.ativo || !senhaConfere) {
     throw naoAutorizado()
   }
   const expiraEm = expiracaoNovaSessao(manterConectado)
-  const refreshToken = await criarSessao({ query: consultar }, administrador.id, {
-    persistente: manterConectado,
-    expiraEm,
-    familiaId: randomUUID(),
-  })
-  return montarSessao(administrador, refreshToken, manterConectado, expiraEm)
-}
-
-/** Rotaciona o refresh token: o antigo é revogado e um novo é emitido. */
-export async function renovarSessao(refreshToken) {
-  if (!refreshToken) throw naoAutorizado('Sessão expirada. Faça login novamente.')
-  const esquemaNovo = await esquemaSessoesAtualizado()
   return comTransacao(async (cliente) => {
-    const { rows } = await cliente.query(
-      esquemaNovo
-        ? `SELECT s.id AS sessao_id, s.expira_em, s.revogada_em,
-                  s.persistente, s.familia_id,
-                  a.id, a.nome, a.usuario, a.papel, a.ativo
-             FROM sessoes_refresh s
-             JOIN administradores a ON a.id = s.administrador_id
-            WHERE s.token_hash = $1
-            FOR UPDATE OF s`
-        : // Esquema antigo (sem migration 004): sem família nem
-          // flag de persistência; o prazo absoluto continua valendo
-          // e a persistência é deduzida dele mais abaixo.
-          `SELECT s.id AS sessao_id, s.expira_em, s.revogada_em,
-                  a.id, a.nome, a.usuario, a.papel, a.ativo
-             FROM sessoes_refresh s
-             JOIN administradores a ON a.id = s.administrador_id
-            WHERE s.token_hash = $1
-            FOR UPDATE OF s`,
-      [hashDoToken(refreshToken)],
+    // Bloqueio compartilhado no administrador: uma troca de senha
+    // simultânea (bloqueio exclusivo) ou termina antes — e o hash
+    // conferido muda, recusando este login com a senha antiga — ou
+    // espera este login criar a família, que então é encerrada
+    // pela troca junto com as demais.
+    const { rows: atuais } = await cliente.query(
+      `SELECT id, usuario, senha_hash, papel, ativo, versao_token
+         FROM administradores WHERE id = $1 FOR SHARE`,
+      [administrador.id],
     )
-    const sessao = rows[0]
-    const expirada = !sessao || new Date(sessao.expira_em) <= new Date() || !sessao.ativo
-    if (expirada) throw naoAutorizado('Sessão expirada. Faça login novamente.')
-
-    if (!esquemaNovo) {
-      // Sem família, a tolerância de corrida é: token substituído
-      // há poucos segundos e ainda dentro do prazo absoluto.
-      sessao.familia_id = null
-      sessao.persistente =
-        new Date(sessao.expira_em).getTime() - Date.now() >
-        ambiente.SESSAO_CURTA_HORAS * 60 * 60 * 1000
+    const atual = atuais[0]
+    if (!atual || !atual.ativo || atual.senha_hash !== administrador.senha_hash) {
+      throw naoAutorizado()
     }
-
-    if (sessao.revogada_em) {
-      // Corrida de renovação: o token foi substituído há poucos
-      // segundos e a família continua ativa (outra aba/F5 venceu a
-      // corrida). Emite um token novo da mesma família em vez de
-      // deslogar. Se a família foi encerrada (logout, troca de
-      // senha/usuário), não há sessão ativa e a renovação falha.
-      const revogadaHaMs = Date.now() - new Date(sessao.revogada_em).getTime()
-      if (revogadaHaMs > TOLERANCIA_ROTACAO_MS) {
-        throw naoAutorizado('Sessão expirada. Faça login novamente.')
-      }
-      if (esquemaNovo) {
-        const { rows: ativas } = await cliente.query(
-          `SELECT id FROM sessoes_refresh
-            WHERE familia_id = $1 AND revogada_em IS NULL AND expira_em > now()
-            FOR UPDATE`,
-          [sessao.familia_id],
-        )
-        if (ativas.length === 0) {
-          throw naoAutorizado('Sessão expirada. Faça login novamente.')
-        }
-        await cliente.query(
-          'UPDATE sessoes_refresh SET revogada_em = now() WHERE familia_id = $1 AND revogada_em IS NULL',
-          [sessao.familia_id],
-        )
-      } else {
-        // Esquema antigo: só tolera a corrida se ainda existe
-        // sessão ativa do admin (a que venceu a corrida). Após
-        // logout/troca de senha todas são revogadas e o 401 é
-        // definitivo, sem ressurreição.
-        const { rows: ativas } = await cliente.query(
-          `SELECT id FROM sessoes_refresh
-            WHERE administrador_id = $1 AND revogada_em IS NULL AND expira_em > now()
-            FOR UPDATE`,
-          [sessao.id],
-        )
-        if (ativas.length === 0) {
-          throw naoAutorizado('Sessão expirada. Faça login novamente.')
-        }
-      }
-    } else {
-      await cliente.query('UPDATE sessoes_refresh SET revogada_em = now() WHERE id = $1', [
-        sessao.sessao_id,
-      ])
-    }
-
-    const novoRefreshToken = await criarSessao(cliente, sessao.id, {
-      persistente: sessao.persistente,
-      expiraEm: sessao.expira_em,
-      familiaId: sessao.familia_id,
-    })
-    return montarSessao(sessao, novoRefreshToken, sessao.persistente, sessao.expira_em)
+    return criarFamiliaESessao(cliente, atual, manterConectado, expiraEm)
   })
 }
+
+// ---------------------------------------------------------------------
+// Renovação (rotação idempotente + detecção de reuso)
+// ---------------------------------------------------------------------
+
+export async function renovarSessao(refreshToken) {
+  await exigirEsquemaAutenticacao()
+  const localizada = await localizarSessao(refreshToken)
+  if (!localizada) throw erroSessaoExpirada()
+
+  const resultado = await comTransacao(async (cliente) => {
+    const agora = await agoraDoBanco(cliente)
+
+    // Ordem de bloqueios em toda a autenticação:
+    // administrador -> família(s) -> sessões.
+    const { rows: administradores } = await cliente.query(
+      `SELECT id, usuario, papel, ativo, versao_token
+         FROM administradores WHERE id = $1 FOR SHARE`,
+      [localizada.administrador_id],
+    )
+    const administrador = administradores[0]
+    if (!administrador || !administrador.ativo) throw erroSessaoExpirada()
+
+    const { rows: familias } = await cliente.query(
+      `SELECT id, persistente, expira_em, encerrada_em
+         FROM familias_sessao
+        WHERE id = $1 AND administrador_id = $2
+        FOR UPDATE`,
+      [localizada.familia_id, administrador.id],
+    )
+    const familia = familias[0]
+    if (!familia || familia.encerrada_em || new Date(familia.expira_em) <= agora) {
+      throw erroSessaoExpirada()
+    }
+
+    const { rows: sessoes } = await cliente.query(
+      `SELECT id, expira_em, revogada_em, sucessor_token_cifrado, sucessor_expira_em
+         FROM sessoes_refresh
+        WHERE token_hash = $1 AND familia_id = $2
+        FOR UPDATE`,
+      [hashDoToken(refreshToken), familia.id],
+    )
+    const sessao = sessoes[0]
+    if (!sessao || new Date(sessao.expira_em) <= agora) throw erroSessaoExpirada()
+
+    if (!sessao.revogada_em) {
+      return rotacionarSessao(cliente, administrador, familia, sessao, agora)
+    }
+
+    // Token já substituído: só é corrida legítima dentro da janela
+    // curta e com sucessor válido da MESMA família. Nesse caso a
+    // requisição duplicada recebe o mesmo token sucessor (sem nova
+    // rotação), seguindo a cadeia se ele também já foi rotacionado.
+    let atual = sessao
+    for (let saltos = 0; saltos < 5; saltos += 1) {
+      const revogadaHaMs = agora.getTime() - new Date(atual.revogada_em).getTime()
+      const sucessorValido =
+        revogadaHaMs <= TOLERANCIA_ROTACAO_MS &&
+        atual.sucessor_token_cifrado &&
+        atual.sucessor_expira_em &&
+        new Date(atual.sucessor_expira_em) > agora
+      if (!sucessorValido) break
+      const tokenSucessor = decifrarSucessor(atual.sucessor_token_cifrado, familia.id)
+      if (!tokenSucessor) break
+      const { rows: sucessoras } = await cliente.query(
+        `SELECT id, expira_em, revogada_em, sucessor_token_cifrado, sucessor_expira_em
+           FROM sessoes_refresh
+          WHERE token_hash = $1 AND familia_id = $2
+          FOR UPDATE`,
+        [hashDoToken(tokenSucessor), familia.id],
+      )
+      const sucessora = sucessoras[0]
+      if (!sucessora || new Date(sucessora.expira_em) <= agora) break
+      if (!sucessora.revogada_em) {
+        return montarSessao(administrador, tokenSucessor, familia)
+      }
+      atual = sucessora
+    }
+
+    // Reuso fora da janela legítima: possível roubo de token.
+    // Encerra a família inteira. O retorno (em vez de throw) é
+    // proposital: a transação precisa CONFIRMAR o encerramento
+    // antes de responder 401.
+    await encerrarFamilia(cliente, familia.id)
+    return { reusoDetectado: true }
+  })
+
+  if (resultado?.reusoDetectado) throw erroSessaoExpirada()
+  return resultado
+}
+
+// ---------------------------------------------------------------------
+// Logout
+// ---------------------------------------------------------------------
 
 export async function logout(refreshToken) {
-  if (!refreshToken) return
-  if (await esquemaSessoesAtualizado()) {
-    // Revoga a família inteira: nenhum token dela renova depois,
-    // nem dentro da tolerância de corrida.
-    await consultar(
-      `UPDATE sessoes_refresh SET revogada_em = now()
-        WHERE revogada_em IS NULL
-          AND familia_id = (
-            SELECT familia_id FROM sessoes_refresh WHERE token_hash = $1
-          )`,
-      [hashDoToken(refreshToken)],
-    )
-  } else {
-    // Sem família (migration 004 pendente), revoga todas as
-    // sessões ativas do admin: senão a tolerância de corrida
-    // ressuscitaria a sessão logo após o logout.
-    await consultar(
-      `UPDATE sessoes_refresh SET revogada_em = now()
-        WHERE revogada_em IS NULL
-          AND administrador_id = (
-            SELECT administrador_id FROM sessoes_refresh WHERE token_hash = $1
-          )`,
-      [hashDoToken(refreshToken)],
-    )
+  // Logout é idempotente: token ausente/malformado/desconhecido só
+  // limpa o cookie no navegador, sem erro.
+  try {
+    await exigirEsquemaAutenticacao()
+  } catch {
+    // Com o esquema pendente não há sessão segura para encerrar;
+    // o cookie ainda é limpo pela rota.
+    return
   }
+  const localizada = await localizarSessao(refreshToken)
+  if (!localizada) return
+  await comTransacao(async (cliente) => {
+    // Bloqueia a família: uma renovação simultânea ou já terminou
+    // (e o sucessor dela é encerrado aqui) ou espera este logout e
+    // depois encontra a família encerrada. Nunca sobra token ativo.
+    await cliente.query('SELECT id FROM familias_sessao WHERE id = $1 FOR UPDATE', [
+      localizada.familia_id,
+    ])
+    await encerrarFamilia(cliente, localizada.familia_id)
+  })
 }
+
+// ---------------------------------------------------------------------
+// Troca de senha / usuário preservando a sessão atual
+// ---------------------------------------------------------------------
 
 const erroSenhaAtual = () =>
   new ErroAplicacao(401, 'senha_atual_incorreta', 'Senha atual incorreta.')
 
-async function buscarAdministradorParaConta(cliente, administradorId) {
-  const { rows } = await cliente.query(
-    'SELECT id, usuario, senha_hash, papel, ativo FROM administradores WHERE id = $1 FOR UPDATE',
+async function buscarAdministrador(administradorId) {
+  const { rows } = await consultar(
+    'SELECT id, usuario, senha_hash, papel, ativo, versao_token FROM administradores WHERE id = $1',
     [administradorId],
   )
   return rows[0]
@@ -333,88 +570,140 @@ async function confirmarSenhaAtual(administrador, senhaAtual) {
 }
 
 /**
- * Mantém a sessão atual válida após uma alteração sensível da
- * conta: revoga todas as OUTRAS famílias, rotaciona o token da
- * família atual (mesmo prazo e persistência) e emite access
- * token novo já com os dados atualizados.
+ * Núcleo transacional da alteração sensível.
+ *
+ * Valida TUDO antes de alterar qualquer coisa: administrador ainda
+ * com a mesma senha conferida, refresh token atual válido, ativo,
+ * dentro do prazo e pertencente a ele. Só então aplica a alteração,
+ * incrementa versao_token, encerra as outras famílias e rotaciona
+ * a sessão atual na mesma família e no mesmo prazo absoluto.
  */
-async function preservarSessaoAtual(cliente, administrador, refreshTokenAtual) {
-  let familiaId = randomUUID()
-  let persistente = false
-  let expiraEm = expiracaoNovaSessao(false)
-
-  if (refreshTokenAtual) {
-    const esquemaNovo = await esquemaSessoesAtualizado()
-    const { rows } = await cliente.query(
-      esquemaNovo
-        ? `SELECT familia_id, persistente, expira_em FROM sessoes_refresh
-            WHERE token_hash = $1 AND administrador_id = $2
-              AND revogada_em IS NULL AND expira_em > now()
-            FOR UPDATE`
-        : `SELECT expira_em FROM sessoes_refresh
-            WHERE token_hash = $1 AND administrador_id = $2
-              AND revogada_em IS NULL AND expira_em > now()
-            FOR UPDATE`,
-      [hashDoToken(refreshTokenAtual), administrador.id],
-    )
-    if (rows[0]) {
-      familiaId = rows[0].familia_id ?? familiaId
-      persistente =
-        rows[0].persistente ??
-        new Date(rows[0].expira_em).getTime() - Date.now() >
-          ambiente.SESSAO_CURTA_HORAS * 60 * 60 * 1000
-      expiraEm = rows[0].expira_em
-    }
+async function executarAlteracaoConta(
+  administradorId,
+  administradorConferido,
+  refreshTokenAtual,
+  aplicarAlteracao,
+) {
+  if (!refreshTokenAtual || !FORMATO_REFRESH.test(refreshTokenAtual)) {
+    throw erroSessaoExpirada()
   }
+  return comTransacao(async (cliente) => {
+    const agora = await agoraDoBanco(cliente)
 
-  // Todas as outras sessões (outros aparelhos/famílias) caem; a
-  // atual é substituída por um token novo da mesma família.
-  await cliente.query(
-    `UPDATE sessoes_refresh SET revogada_em = now()
-      WHERE administrador_id = $1 AND revogada_em IS NULL`,
-    [administrador.id],
-  )
-  const refreshToken = await criarSessao(cliente, administrador.id, {
-    persistente,
-    expiraEm,
-    familiaId,
+    const { rows: administradores } = await cliente.query(
+      `SELECT id, usuario, senha_hash, papel, ativo, versao_token
+         FROM administradores WHERE id = $1 FOR UPDATE`,
+      [administradorId],
+    )
+    const administrador = administradores[0]
+    if (
+      !administrador ||
+      !administrador.ativo ||
+      administrador.senha_hash !== administradorConferido.senha_hash
+    ) {
+      throw erroSenhaAtual()
+    }
+
+    // Bloqueia todas as famílias do administrador em ordem estável.
+    await cliente.query(
+      'SELECT id FROM familias_sessao WHERE administrador_id = $1 ORDER BY id FOR UPDATE',
+      [administradorId],
+    )
+
+    // A sessão atual precisa existir e estar válida. Sem isso,
+    // nenhuma alteração acontece e nenhuma sessão nova é criada.
+    const { rows: atuais } = await cliente.query(
+      `SELECT s.id AS sessao_id, f.id AS familia_id, f.persistente, f.expira_em
+         FROM sessoes_refresh s
+         JOIN familias_sessao f ON f.id = s.familia_id
+        WHERE s.token_hash = $1
+          AND s.administrador_id = $2
+          AND s.revogada_em IS NULL
+          AND s.expira_em > $3
+          AND f.encerrada_em IS NULL
+          AND f.expira_em > $3
+        FOR UPDATE OF s`,
+      [hashDoToken(refreshTokenAtual), administradorId, agora],
+    )
+    const atual = atuais[0]
+    if (!atual) throw erroSessaoExpirada()
+    const familiaAtual = {
+      id: atual.familia_id,
+      persistente: atual.persistente,
+      expira_em: atual.expira_em,
+    }
+
+    const atualizado = await aplicarAlteracao(cliente, administrador)
+
+    // Encerra todas as OUTRAS famílias e revoga as sessões delas.
+    await cliente.query(
+      `UPDATE familias_sessao SET encerrada_em = now()
+        WHERE administrador_id = $1 AND id <> $2 AND encerrada_em IS NULL`,
+      [administradorId, familiaAtual.id],
+    )
+    await cliente.query(
+      `UPDATE sessoes_refresh
+          SET revogada_em = COALESCE(revogada_em, now()),
+              sucessor_token_cifrado = NULL,
+              sucessor_expira_em = NULL
+        WHERE administrador_id = $1 AND familia_id <> $2`,
+      [administradorId, familiaAtual.id],
+    )
+
+    // Rotaciona a sessão atual (mesma família, mesmo prazo). Uma
+    // renovação duplicada com o cookie anterior recebe o sucessor
+    // pela janela de concorrência, como numa rotação comum.
+    return rotacionarSessao(
+      cliente,
+      atualizado,
+      familiaAtual,
+      { id: atual.sessao_id },
+      agora,
+    )
   })
-  return montarSessao(administrador, refreshToken, persistente, expiraEm)
 }
 
 export async function trocarSenha(administradorId, senhaAtual, novaSenha, refreshTokenAtual) {
+  await exigirEsquemaAutenticacao()
   if (novaSenha === senhaAtual) {
     throw requisicaoInvalida('A nova senha deve ser diferente da senha atual.')
   }
+  const administrador = await buscarAdministrador(administradorId)
+  await confirmarSenhaAtual(administrador, senhaAtual)
   const novoHash = await bcrypt.hash(novaSenha, 12)
-  return comTransacao(async (cliente) => {
-    const administrador = await buscarAdministradorParaConta(cliente, administradorId)
-    await confirmarSenhaAtual(administrador, senhaAtual)
-    await cliente.query(
-      'UPDATE administradores SET senha_hash = $1, atualizado_em = now() WHERE id = $2',
+  return executarAlteracaoConta(administradorId, administrador, refreshTokenAtual, async (cliente) => {
+    const { rows } = await cliente.query(
+      `UPDATE administradores
+          SET senha_hash = $1, versao_token = versao_token + 1, atualizado_em = now()
+        WHERE id = $2
+        RETURNING id, usuario, papel, versao_token`,
       [novoHash, administradorId],
     )
-    return preservarSessaoAtual(cliente, administrador, refreshTokenAtual)
+    return rows[0]
   })
 }
 
 export async function trocarUsuario(administradorId, novoUsuario, senhaAtual, refreshTokenAtual) {
+  await exigirEsquemaAutenticacao()
   const usuarioNormalizado = novoUsuario.trim().toLowerCase()
-  return comTransacao(async (cliente) => {
-    const administrador = await buscarAdministradorParaConta(cliente, administradorId)
-    await confirmarSenhaAtual(administrador, senhaAtual)
-    if (administrador.usuario.toLowerCase() === usuarioNormalizado) {
+  const administrador = await buscarAdministrador(administradorId)
+  await confirmarSenhaAtual(administrador, senhaAtual)
+  if (administrador.usuario.toLowerCase() === usuarioNormalizado) {
+    throw requisicaoInvalida('Este já é o seu nome de usuário atual.')
+  }
+  return executarAlteracaoConta(administradorId, administrador, refreshTokenAtual, async (cliente, atual) => {
+    if (atual.usuario.toLowerCase() === usuarioNormalizado) {
       throw requisicaoInvalida('Este já é o seu nome de usuário atual.')
     }
-    let atualizado
     try {
       const { rows } = await cliente.query(
-        `UPDATE administradores SET usuario = $1, atualizado_em = now()
+        `UPDATE administradores
+            SET usuario = $1, versao_token = versao_token + 1, atualizado_em = now()
           WHERE id = $2
-          RETURNING id, nome, usuario, papel`,
+          RETURNING id, usuario, papel, versao_token`,
         [usuarioNormalizado, administradorId],
       )
-      atualizado = rows[0]
+      return rows[0]
     } catch (erro) {
       // Unicidade garantida pelo banco (índice em lower(usuario)).
       if (erro?.code === '23505') {
@@ -422,6 +711,5 @@ export async function trocarUsuario(administradorId, novoUsuario, senhaAtual, re
       }
       throw erro
     }
-    return preservarSessaoAtual(cliente, atualizado, refreshTokenAtual)
   })
 }
