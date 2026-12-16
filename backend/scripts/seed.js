@@ -32,8 +32,8 @@ async function seed() {
 
   await comTransacao(async (cliente) => {
     await cliente.query(
-      `INSERT INTO administradores (nome, usuario, senha_hash)
-       VALUES ('Jhoninha', $1, $2)
+      `INSERT INTO administradores (usuario, senha_hash)
+       VALUES ($1, $2)
        ON CONFLICT (usuario) DO NOTHING`,
       [usuario, senhaHash],
     )

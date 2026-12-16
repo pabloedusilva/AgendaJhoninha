@@ -251,9 +251,6 @@ export default function Account() {
               />
             </div>
           )}
-          {administrador?.nome && (
-            <p className="text-xs text-text-dim mt-2">{administrador.nome}</p>
-          )}
         </div>
 
         {/* Senha */}

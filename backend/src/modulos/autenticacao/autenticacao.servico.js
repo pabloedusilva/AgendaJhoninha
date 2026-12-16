@@ -165,7 +165,6 @@ function montarSessao(administrador, refreshToken, persistente, expiraEm) {
     expiraEm,
     administrador: {
       id: administrador.id,
-      nome: administrador.nome,
       usuario: administrador.usuario,
       papel: administrador.papel,
     },
@@ -174,7 +173,7 @@ function montarSessao(administrador, refreshToken, persistente, expiraEm) {
 
 export async function login(usuario, senha, { manterConectado = false } = {}) {
   const { rows } = await consultar(
-    `SELECT id, nome, usuario, senha_hash, papel, ativo
+    `SELECT id, usuario, senha_hash, papel, ativo
        FROM administradores
       WHERE lower(usuario) = lower($1)`,
     [usuario],
@@ -318,7 +317,7 @@ const erroSenhaAtual = () =>
 
 async function buscarAdministradorParaConta(cliente, administradorId) {
   const { rows } = await cliente.query(
-    'SELECT id, nome, usuario, senha_hash, papel, ativo FROM administradores WHERE id = $1 FOR UPDATE',
+    'SELECT id, usuario, senha_hash, papel, ativo FROM administradores WHERE id = $1 FOR UPDATE',
     [administradorId],
   )
   return rows[0]

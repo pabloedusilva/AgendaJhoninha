@@ -23,7 +23,6 @@ const BASE_API = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '')
 
 export interface Administrador {
   id: string
-  nome?: string
   usuario: string
   papel: string
 }
