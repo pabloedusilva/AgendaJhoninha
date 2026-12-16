@@ -38,14 +38,6 @@ const TIPOS = {
   '.svg': 'image/svg+xml',
 }
 
-// Subpastas da pasta global e o prefixo público de cada uma.
-const MAPA_GLOBAL = [
-  ['logos', 'assets/images/logos'],
-  ['defaults', 'assets/images/defaults'],
-  ['services', 'assets/images/services'],
-  ['favicon', 'favicon'],
-]
-
 function listarArquivos(pasta) {
   if (!existsSync(pasta)) return []
   return readdirSync(pasta).filter((nome) => {
@@ -58,7 +50,7 @@ function listarArquivos(pasta) {
  * Inventário caminho público -> arquivo no disco. A pasta global
  * entra por último e vence qualquer duplicidade das pastas antigas.
  */
-function inventario() {
+function inventario(pastaFavicon = 'favicon') {
   const arquivos = new Map()
   let usouPastaAntiga = false
 
@@ -87,7 +79,12 @@ function inventario() {
     }
   }
 
-  for (const [origem, prefixo] of MAPA_GLOBAL) {
+  for (const [origem, prefixo] of [
+    ['logos', 'assets/images/logos'],
+    ['defaults', 'assets/images/defaults'],
+    ['services', 'assets/images/services'],
+    [pastaFavicon, 'favicon'], // Usa a pasta de favicon específica
+  ]) {
     for (const nome of listarArquivos(path.join(pastaGlobal, origem))) {
       arquivos.set(`${prefixo}/${nome}`, path.join(pastaGlobal, origem, nome))
     }
@@ -130,6 +127,11 @@ export function imagensGlobais() {
     }
   }
 
+  // Detecta qual frontend está sendo usado
+  const cwd = process.cwd()
+  const isClientApp = cwd.includes('frontend/app') || cwd.includes('frontend\\app')
+  const pastaFavicon = isClientApp ? 'favicon-app' : 'favicon-dashboard'
+
   return {
     name: 'imagens-globais',
 
@@ -141,9 +143,17 @@ export function imagensGlobais() {
         if (!caminho.startsWith('assets/images/') && !caminho.startsWith('favicon/')) {
           return proximo()
         }
-        const { arquivos, usouPastaAntiga } = inventario()
+        
+        // Redireciona favicon/* para favicon-app ou favicon-dashboard
+        let caminhoReal = caminho
+        if (caminho.startsWith('favicon/')) {
+          const nomeArquivo = caminho.replace('favicon/', '')
+          caminhoReal = `${pastaFavicon}/${nomeArquivo}`
+        }
+        
+        const { arquivos, usouPastaAntiga } = inventario(pastaFavicon)
         avisarTransicao(usouPastaAntiga)
-        const arquivo = arquivos.get(caminho)
+        const arquivo = arquivos.get(caminhoReal)
         if (!arquivo) return proximo()
         resposta.setHeader('Content-Type', TIPOS[path.extname(arquivo).toLowerCase()])
         resposta.setHeader('Cache-Control', 'no-cache')
@@ -153,7 +163,7 @@ export function imagensGlobais() {
 
     // Build: emite cada imagem no dist, no caminho público dela.
     generateBundle() {
-      const { arquivos, usouPastaAntiga } = inventario()
+      const { arquivos, usouPastaAntiga } = inventario(pastaFavicon)
       avisarTransicao(usouPastaAntiga)
       const totalServicos = conferirGaleria(arquivos)
       for (const [caminhoPublico, arquivo] of arquivos) {

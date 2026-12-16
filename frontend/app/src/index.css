@@ -58,10 +58,12 @@
 }
 
 @layer components {
-  .btn { @apply inline-flex items-center justify-center gap-2 px-4 py-2 rounded-full font-semibold border border-border transition; }
+  .btn { @apply inline-flex items-center justify-center gap-2 px-4 py-2 rounded-full font-semibold border border-border transition relative; }
   .btn:hover { @apply -translate-y-px; }
   .btn-primary { @apply bg-gold text-[#1b1408] border-gold; }
   .btn-outline { @apply bg-transparent text-text border-border; }
+  .btn-text { @apply transition-opacity; }
+  .btn-spinner { @apply absolute inset-0 flex items-center justify-center; }
   .card { @apply bg-[#141414] border border-border rounded-2xl shadow-[var(--shadow)] p-5; }
 }
 
