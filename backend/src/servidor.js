@@ -38,19 +38,29 @@ try {
 const servidor = criarApp().listen(ambiente.PORT, () => {
   // Exibição de inicialização organizada: só informações públicas
   // vindas do .env, nunca segredo ou string de conexão do banco.
+  // Título em maiúsculas e centralizado; conexões alinhadas à
+  // esquerda com espaçamento compacto entre rótulo e valor.
+  const titulo = `${ambiente.NOME_APLICACAO} - API`
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .toUpperCase()
   const linhas = [
-    `${ambiente.NOME_APLICACAO} - API`,
     '',
-    `API          ${ambiente.URL_API}`,
-    `Cliente      ${ambiente.URL_APP_CLIENTE}`,
-    `Dashboard    ${ambiente.URL_DASHBOARD}`,
-    `Banco        ${bancoConectado ? '● conectado' : '○ desconectado'}`,
-    `Ambiente     ${ambiente.NODE_ENV} · porta ${ambiente.PORT}`,
+    `API        ${ambiente.URL_API}`,
+    `Cliente    ${ambiente.URL_APP_CLIENTE}`,
+    `Dashboard  ${ambiente.URL_DASHBOARD}`,
+    `Banco      ${bancoConectado ? '● conectado' : '○ desconectado'}`,
+    `Ambiente   ${ambiente.NODE_ENV} · porta ${ambiente.PORT}`,
   ].map((linha) => linha.replace(/[\u0000-\u001f\u007f]/g, ' '))
-  const largura = Math.max(...linhas.map((linha) => linha.length)) + 2
+  const largura = Math.max(titulo.length, ...linhas.map((linha) => linha.length)) + 2
+  const margemTitulo = Math.max(largura - titulo.length, 0)
+  const tituloCentralizado =
+    ' '.repeat(Math.floor(margemTitulo / 2)) +
+    titulo +
+    ' '.repeat(Math.ceil(margemTitulo / 2))
   console.log(
     [
       `╔${'═'.repeat(largura)}╗`,
+      `║${tituloCentralizado}║`,
       ...linhas.map((linha) => `║ ${linha.padEnd(largura - 1)}║`),
       `╚${'═'.repeat(largura)}╝`,
     ].join('\n'),

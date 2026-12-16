@@ -27,7 +27,7 @@ export default defineConfig(({ mode }) => {
             /[\u0000-\u001f\u007f]/g,
             ' ',
           )
-          const linhas = ['', `URL          ${url}`]
+          const linhas = ['', `URL  ${url}`]
           const largura = Math.max(titulo.length, ...linhas.map((linha) => linha.length)) + 2
           // Título em maiúsculas e centralizado na caixa.
           const margemTitulo = Math.max(largura - titulo.length, 0)

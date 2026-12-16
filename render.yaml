@@ -24,7 +24,7 @@ services:
       # conectam API, app do cliente e dashboard (banner de
       # inicialização e origens permitidas do CORS/CSRF).
       - key: NOME_APLICACAO
-        value: AgendaJhoninha
+        value: Agenda Jhoninha
       - key: URL_API
         sync: false # URL pública desta API, sem barra no final
       - key: URL_APP_CLIENTE
@@ -64,7 +64,7 @@ services:
     staticPublishPath: ./dist
     envVars:
       - key: VITE_APP_NOME
-        value: AgendaJhoninha
+        value: AgendaJhoninha - App
       - key: VITE_APP_URL
         sync: false # URL pública deste app, sem barra no final
       - key: VITE_API_URL

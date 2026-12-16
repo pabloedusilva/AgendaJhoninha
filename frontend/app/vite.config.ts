@@ -20,14 +20,14 @@ export default defineConfig(({ mode }) => {
       apply: 'serve' as const,
       configureServer(servidor: any) {
         servidor.printUrls = () => {
-          const titulo = (env.VITE_APP_NOME || 'AgendaJhoninha')
+          const titulo = (env.VITE_APP_NOME || 'AgendaJhoninha - App')
             .replace(/[\u0000-\u001f\u007f]/g, ' ')
             .toUpperCase()
           const url = (env.VITE_APP_URL || servidor.resolvedUrls?.local?.[0] || '').replace(
             /[\u0000-\u001f\u007f]/g,
             ' ',
           )
-          const linhas = ['', `URL          ${url}`]
+          const linhas = ['', `URL  ${url}`]
           const largura = Math.max(titulo.length, ...linhas.map((linha) => linha.length)) + 2
           // Título em maiúsculas e centralizado na caixa.
           const margemTitulo = Math.max(largura - titulo.length, 0)

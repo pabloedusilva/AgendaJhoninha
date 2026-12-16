@@ -22,7 +22,7 @@ const esquemaAmbiente = z.object({
     .min(1)
     .max(60)
     .regex(/^[^\u0000-\u001f\u007f]+$/, 'NOME_APLICACAO sem caracteres de controle')
-    .default('AgendaJhoninha'),
+    .default('Agenda Jhoninha'),
   // Sem URL_API, em produção vale a URL que o próprio Render injeta
   // (RENDER_EXTERNAL_URL); no desenvolvimento, localhost na porta.
   URL_API: z.string().optional(),
