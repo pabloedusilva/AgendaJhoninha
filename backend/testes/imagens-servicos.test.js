@@ -48,13 +48,15 @@ describe('imagens dos serviços', () => {
   })
 
   it('normaliza variações legítimas de registros antigos', () => {
-    const canonico = '/assets/images/services/servico-barba-preto.jpg'
+    const canonico = '/assets/images/services/servico-barba-preto.webp'
     for (const variante of [
       canonico,
-      'assets/images/services/servico-barba-preto.jpg',
-      './assets/images/services/servico-barba-preto.jpg',
-      '//assets//images//services//servico-barba-preto.jpg',
+      'assets/images/services/servico-barba-preto.webp',
+      './assets/images/services/servico-barba-preto.webp',
+      '//assets//images//services//servico-barba-preto.webp',
       `${canonico}?v=2`,
+      '/assets/images/services/servico-barba-preto.jpg',
+      '/assets/images/services/servico-barba-preto.png',
       `https://agenda-jhoninha-admin.onrender.com${canonico}`,
     ]) {
       assert.equal(normalizarImagemServico(variante), canonico, variante)
@@ -74,7 +76,7 @@ describe('imagens dos serviços', () => {
       imagem_url: '/assets/images/services/servico-barba-preto.jpg',
       ativo: true,
     })
-    assert.equal(servico.imagemUrl, '/assets/images/services/servico-barba-preto.jpg')
+    assert.equal(servico.imagemUrl, '/assets/images/services/servico-barba-preto.webp')
   })
 
   it('toda imagem da lista existe na pasta global, e vice-versa', async () => {
@@ -86,7 +88,7 @@ describe('imagens dos serviços', () => {
       '../../frontend/admin/dashboard/public/assets/images/services',
     )
     const pasta = existsSync(pastaGlobal) ? pastaGlobal : pastaAntiga
-    const arquivos = (await readdir(pasta)).filter((nome) => nome.endsWith('.jpg')).sort()
+    const arquivos = (await readdir(pasta)).filter((nome) => nome.endsWith('.webp')).sort()
     const caminhos = IMAGENS_SERVICOS.map((caminho) => path.basename(caminho)).sort()
     assert.deepEqual(caminhos, arquivos)
   })

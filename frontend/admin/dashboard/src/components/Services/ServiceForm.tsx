@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { Service, ServiceFormData } from '../../types/service.types'
-import { SERVICE_IMAGES, urlImagemServico } from '@imagens/catalogo'
+import { SERVICE_IMAGES, srcsetImagemServico, urlImagemServico } from '@imagens/catalogo'
 import ImageWithFallback from '../ui/ImageWithFallback'
 
 interface ServiceFormProps {
@@ -95,13 +95,16 @@ export default function ServiceForm({ initialData, onSubmit, onCancel, isEdit = 
         <div className="mt-6">
           <label className="block text-sm font-medium text-text mb-4">Imagem do Serviço</label>
           <div className="grid gap-4">
-            <div className="aspect-video rounded-xl overflow-hidden bg-surface border border-border">
-              <img
-                src={urlImagemServico(formData.image)}
-                alt="Preview"
-                className="w-full h-full object-cover"
-              />
-            </div>
+            <ImageWithFallback
+              src={urlImagemServico(formData.image)}
+              srcSet={srcsetImagemServico(formData.image)}
+              sizes="(max-width: 767px) calc(100vw - 4rem), 640px"
+              alt="Preview"
+              containerClassName="aspect-video rounded-xl bg-surface border border-border"
+              className="w-full h-full object-cover"
+              width={1000}
+              height={500}
+            />
             <button
               type="button"
               onClick={() => setShowImageGallery(!showImageGallery)}
@@ -130,9 +133,13 @@ export default function ServiceForm({ initialData, onSubmit, onCancel, isEdit = 
                 >
                   <ImageWithFallback
                     src={urlImagemServico(img)}
+                    srcSet={srcsetImagemServico(img)}
+                    sizes="(max-width: 639px) 30vw, 160px"
                     alt="Service image"
-                    containerClassName="aspect-square"
+                    containerClassName="aspect-square w-full h-full"
                     className="w-full h-full object-cover"
+                    width={1000}
+                    height={500}
                   />
                 </button>
               ))}

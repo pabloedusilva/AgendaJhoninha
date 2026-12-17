@@ -1,5 +1,6 @@
 import type { Barbeiro } from '@/servicos/api'
-import { getImageSrc, handleImageError } from '../utils/imageHelpers'
+import { getImageSrc } from '../utils/imageHelpers'
+import ImagemOtimizada from './ui/ImagemOtimizada'
 
 export default function ProfessionalsCarousel({ items, activeId, onSelect }: { items: Barbeiro[]; activeId?: string; onSelect: (p: Barbeiro) => void }) {
   const isSingleProfessional = items.length === 1
@@ -15,15 +16,15 @@ export default function ProfessionalsCarousel({ items, activeId, onSelect }: { i
             }`}
             onClick={() => onSelect(pro)}
           >
-            <div className="h-44 md:h-48 rounded-xl bg-surface border border-border mb-3 overflow-hidden">
-              <img
-                src={getImageSrc(pro.fotoUrl)}
-                alt={pro.nome}
-                className="w-full h-full object-cover"
-                loading="lazy"
-                onError={handleImageError}
-              />
-            </div>
+            <ImagemOtimizada
+              src={getImageSrc(pro.fotoUrl)}
+              alt={pro.nome}
+              containerClassName="h-44 md:h-48 rounded-xl bg-surface border border-border mb-3"
+              className="w-full h-full object-cover"
+              width={512}
+              height={384}
+              sizes="256px"
+            />
             <div className="font-semibold">{pro.nome}</div>
             {pro.especialidade && <div className="text-xs text-text/70">{pro.especialidade}</div>}
           </button>

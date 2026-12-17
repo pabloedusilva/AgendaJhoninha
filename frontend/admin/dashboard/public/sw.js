@@ -1,15 +1,15 @@
 // Service Worker - Barber App
-// v7: limpa o cache anterior (imagens passaram para a pasta global
-// frontend/imagens/ e as URLs ganharam versão anti-cache).
-const CACHE_NAME = 'barber-app-v7'
+// v8: limpa o cache anterior (imagens otimizadas com variantes
+// responsivas e URLs na versão anti-cache v3).
+const CACHE_NAME = 'barber-app-v8'
 
 const ESSENTIAL_ASSETS = [
   '/',
   '/index.html',
   '/manifest.json',
-  '/favicon/icon-192.png?v=2',
-  '/favicon/icon-512.png?v=2',
-  '/favicon/icon-maskable-512.png?v=2'
+  // Só o ícone leve entra no precache; os 512 são buscados pelo
+  // sistema quando o PWA é instalado, sem pesar a primeira visita.
+  '/favicon/icon-192.png?v=3'
 ]
 
 self.addEventListener('install', (event) => {
@@ -89,7 +89,7 @@ self.addEventListener('message', (event) => {
 // Notificações push (Web Push) do administrador
 // ---------------------------------------------------------------------
 
-const ICONE_PADRAO = '/favicon/icon-192.png?v=2'
+const ICONE_PADRAO = '/favicon/icon-192.png?v=3'
 
 self.addEventListener('push', (event) => {
   let dados = {}

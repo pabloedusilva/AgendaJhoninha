@@ -1,6 +1,18 @@
-import React, { useState } from 'react'
-import Spinner from '../feedback/Spinner'
-import { DEFAULT_IMAGE } from '../../utils/imageHelpers'
+/**
+ * Imagem otimizada da dashboard (mesmo padrão do app do cliente).
+ *
+ * - Placeholder borrado nos estilos existentes, sem layout shift:
+ *   o espaço já nasce com o tamanho final (container/dimensões).
+ * - A imagem só aparece depois do carregamento real (fade + desfoque).
+ * - Lazy loading por padrão; `prioridade` só para imagem crítica
+ *   acima da dobra (logo), com fetchpriority alto.
+ * - srcset/sizes para o navegador baixar só a variante adequada.
+ * - Falha cai uma única vez na imagem padrão da pasta global,
+ *   sem loop; se até ela falhar, fica o placeholder.
+ */
+import { useEffect, useRef, useState } from 'react'
+import { IMAGEM_PADRAO, IMAGEM_PADRAO_SRCSET } from '@imagens/catalogo'
+import './ImageWithFallback.css'
 
 interface Props {
   src: string
@@ -8,6 +20,12 @@ interface Props {
   className?: string
   containerClassName?: string
   rounded?: boolean
+  srcSet?: string
+  sizes?: string
+  width?: number
+  height?: number
+  prioridade?: boolean
+  draggable?: boolean
 }
 
 export default function ImageWithFallback({
@@ -16,38 +34,58 @@ export default function ImageWithFallback({
   className = 'w-full h-full object-cover',
   containerClassName = '',
   rounded = false,
+  srcSet,
+  sizes,
+  width,
+  height,
+  prioridade = false,
+  draggable = false,
 }: Props) {
-  const [loaded, setLoaded] = useState(false)
-  const [failed, setFailed] = useState(false)
+  const [carregada, setCarregada] = useState(false)
+  const [falhou, setFalhou] = useState(false)
+  const imgRef = useRef<HTMLImageElement>(null)
 
-  const effectiveSrc = failed ? DEFAULT_IMAGE : src || DEFAULT_IMAGE
+  const srcEfetivo = falhou ? IMAGEM_PADRAO : src || IMAGEM_PADRAO
+  const srcSetEfetivo = falhou ? IMAGEM_PADRAO_SRCSET : srcSet
 
-  // Reset state when source changes to allow new load attempt
-  React.useEffect(() => {
-    setFailed(false)
-    setLoaded(false)
+  useEffect(() => {
+    setFalhou(false)
+    setCarregada(false)
   }, [src])
 
+  // Imagem vinda do cache pode já estar pronta antes do onLoad.
+  useEffect(() => {
+    const img = imgRef.current
+    if (img?.complete && img.naturalWidth > 0) setCarregada(true)
+  }, [srcEfetivo])
+
   return (
-    <div className={`relative overflow-hidden ${rounded ? 'rounded-full' : 'rounded-xl'} ${containerClassName}`}>
-      {!loaded && (
-        <div className="absolute inset-0 bg-surface flex items-center justify-center">
-          <Spinner />
-        </div>
-      )}
+    <span
+      className={`imagem-otimizada ${rounded ? 'rounded-full' : containerClassName.includes('rounded-') ? '' : 'rounded-xl'} ${containerClassName}`}
+    >
+      {!carregada && <span className="imagem-otimizada__placeholder" aria-hidden="true" />}
       <img
-        src={effectiveSrc}
+        ref={imgRef}
+        src={srcEfetivo}
+        srcSet={srcSetEfetivo}
+        sizes={srcSetEfetivo ? sizes : undefined}
         alt={alt}
-        className={`${className} ${loaded ? 'opacity-100' : 'opacity-0'} transition-opacity duration-300`}
-        onLoad={() => setLoaded(true)}
+        width={width}
+        height={height}
+        className={`${className} imagem-otimizada__img${carregada ? ' imagem-otimizada__img--carregada' : ''}`}
+        loading={prioridade ? 'eager' : 'lazy'}
+        fetchPriority={prioridade ? 'high' : 'low'}
+        decoding="async"
+        draggable={draggable}
+        referrerPolicy="no-referrer"
+        onLoad={() => setCarregada(true)}
         onError={() => {
-          if (!failed) {
-            setFailed(true)
-            // keep spinner until default loads
-            setLoaded(false)
+          if (!falhou && srcEfetivo !== IMAGEM_PADRAO) {
+            setFalhou(true)
+            setCarregada(false)
           }
         }}
       />
-    </div>
+    </span>
   )
 }

@@ -13,7 +13,8 @@
 import type { ReactNode } from 'react'
 import { useSaudeBackend } from './useSaudeBackend'
 import './TelaCarregamento.css'
-import { LOGO } from '@imagens/catalogo'
+import { LOGO, LOGO_SRCSET } from '@imagens/catalogo'
+import ImageWithFallback from '../../ui/ImageWithFallback'
 
 export function TelaCarregamento({ children }: { children: ReactNode }) {
   const { estado, jaConectou, mostrarConteudo, tentarNovamente } =
@@ -37,11 +38,16 @@ export function TelaCarregamento({ children }: { children: ReactNode }) {
         >
           {mostrarConteudo && (
             <>
-          <img
-            className="tela-carregamento__logo tela-carregamento__revelar"
+          <ImageWithFallback
+            containerClassName="tela-carregamento__revelar rounded-3xl"
+            className="tela-carregamento__logo"
             src={LOGO}
+            srcSet={LOGO_SRCSET}
+            sizes="(max-width: 442px) 52vw, 230px"
             alt="AgendaJhoninha"
-            draggable={false}
+            width={800}
+            height={800}
+            prioridade
           />
           {estado === 'falha' ? (
             <div className="tela-carregamento__falha tela-carregamento__revelar" role="alert">

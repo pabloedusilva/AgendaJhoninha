@@ -79,5 +79,8 @@ export const normalizarImagemServico = (valor) => {
     return null
   }
   caminho = `/${caminho.replace(/^\.?\/+/, '').replace(/\/{2,}/g, '/')}`.toLowerCase()
+  // Registros antigos podem guardar .jpg/.jpeg/.png de antes da
+  // conversão da galeria para WebP; o nome é o mesmo.
+  caminho = caminho.replace(/\.(?:jpe?g|png)$/, '.webp')
   return GALERIA.has(caminho) ? caminho : null
 }

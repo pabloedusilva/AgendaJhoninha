@@ -27,11 +27,25 @@
 // imagem padrão mesmo depois do deploy corrigido. A query de versão
 // fura esse cache envenenado. Suba a versão se trocar um arquivo
 // mantendo o mesmo nome.
-export const VERSAO_IMAGENS = '2'
+export const VERSAO_IMAGENS = '3'
 
-export const LOGO = '/assets/images/logos/logo.webp'
-export const IMAGEM_PADRAO = '/assets/images/defaults/default.webp'
-export const BACKGROUND = '/assets/images/background.webp'
+export const LOGO = `/assets/images/logos/logo.webp?v=${VERSAO_IMAGENS}`
+export const IMAGEM_PADRAO = `/assets/images/defaults/default.webp?v=${VERSAO_IMAGENS}`
+export const BACKGROUND = `/assets/images/background.webp?v=${VERSAO_IMAGENS}`
+
+// Variantes responsivas geradas no build pelo plugin da pasta global
+// (plugin-vite.mjs), sem duplicar binários no repositório. O navegador
+// baixa só a largura adequada à tela e à densidade do aparelho.
+function srcset(caminho: string, larguras: readonly number[]): string {
+  const base = caminho.replace(/\.webp$/, '')
+  return larguras
+    .map((largura) => `${base}-${largura}w.webp?v=${VERSAO_IMAGENS} ${largura}w`)
+    .join(', ')
+}
+
+export const LOGO_SRCSET = srcset('/assets/images/logos/logo.webp', [160, 320, 480, 640])
+export const IMAGEM_PADRAO_SRCSET = srcset('/assets/images/defaults/default.webp', [320, 640])
+export const BACKGROUND_SRCSET = srcset('/assets/images/background.webp', [640, 960, 1280])
 
 /** Galeria oficial oferecida no modal de adicionar/editar serviço. */
 export const SERVICE_IMAGES = [
@@ -88,6 +102,9 @@ export function normalizarImagemServico(valor?: string | null): string | null {
     return null
   }
   caminho = `/${caminho.replace(/^\.?\/+/, '').replace(/\/{2,}/g, '/')}`.toLowerCase()
+  // Registros antigos podem guardar a extensão anterior à conversão
+  // da galeria para WebP; o nome é o mesmo, só a extensão mudou.
+  caminho = caminho.replace(/\.(?:jpe?g|png)$/, '.webp')
   return (SERVICE_IMAGES as readonly string[]).includes(caminho) ? caminho : null
 }
 
@@ -100,4 +117,10 @@ export function normalizarImagemServico(valor?: string | null): string | null {
 export function urlImagemServico(valor?: string | null): string {
   const caminho = normalizarImagemServico(valor)
   return caminho ? `${caminho}?v=${VERSAO_IMAGENS}` : IMAGEM_PADRAO
+}
+
+/** Variantes responsivas da imagem do serviço para o atributo srcset. */
+export function srcsetImagemServico(valor?: string | null): string {
+  const caminho = normalizarImagemServico(valor)
+  return caminho ? srcset(caminho, [320, 480, 640]) : IMAGEM_PADRAO_SRCSET
 }
