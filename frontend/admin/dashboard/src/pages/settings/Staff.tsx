@@ -1,7 +1,8 @@
 import { useEffect, useState, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { useNotification } from '../../contexts/NotificationContext'
-import { handleImageError } from '../../utils/imageHelpers'
+import { getImageSrc } from '../../utils/imageHelpers'
+import ImageWithFallback from '../../components/ui/ImageWithFallback'
 import {
   atualizarBarbeiro,
   criarBarbeiro,
@@ -27,7 +28,7 @@ function paraProfissionalUi(barbeiro: BarbeiroApi): Professional {
     id: barbeiro.id,
     name: barbeiro.nome,
     specialty: barbeiro.especialidade ?? '',
-    image: barbeiro.fotoUrl || FOTO_PADRAO,
+    image: getImageSrc(barbeiro.fotoUrl),
     active: barbeiro.ativo,
   }
 }
@@ -186,14 +187,15 @@ export default function Staff() {
                   Inativo
                 </span>
               )}
-              <div className="w-32 h-32 mx-auto mb-4 rounded-full overflow-hidden bg-surface border-4 border-gold/20">
-                <img
-                  src={professional.image}
-                  alt={professional.name}
-                  className="w-full h-full object-cover"
-                  onError={handleImageError}
-                />
-              </div>
+              <ImageWithFallback
+                src={professional.image}
+                alt={professional.name}
+                containerClassName="w-32 h-32 mx-auto mb-4 rounded-full bg-surface border-4 border-gold/20"
+                className="w-full h-full object-cover"
+                width={256}
+                height={256}
+                sizes="128px"
+              />
               <h3 className="text-xl font-semibold text-text mb-1">{professional.name}</h3>
               {professional.specialty && (
                 <p className="text-sm text-text-dim mb-2">{professional.specialty}</p>
@@ -250,14 +252,15 @@ export default function Staff() {
               <div className="card">
                 {/* Foto (URL) */}
                 <div className="flex flex-col items-center mb-6">
-                  <div className="w-40 h-40 mb-4 rounded-full overflow-hidden bg-surface border-4 border-gold/20">
-                    <img
-                      src={formData.imageUrl || FOTO_PADRAO}
-                      alt="Preview"
-                      className="w-full h-full object-cover"
-                      onError={handleImageError}
-                    />
-                  </div>
+                  <ImageWithFallback
+                    src={getImageSrc(formData.imageUrl)}
+                    alt="Preview"
+                    containerClassName="w-40 h-40 mb-4 rounded-full bg-surface border-4 border-gold/20"
+                    className="w-full h-full object-cover"
+                    width={320}
+                    height={320}
+                    sizes="160px"
+                  />
                   <p className="text-xs text-text-dim mt-2 text-center">
                     Cole o endereço (URL) de uma foto do profissional
                   </p>

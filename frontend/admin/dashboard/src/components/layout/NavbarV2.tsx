@@ -5,7 +5,8 @@ import NotificationsBell from '@barber/components/notifications/NotificationsBel
 import NotificationsPanel from '@barber/components/notifications/NotificationsPanel'
 import { useNotifications } from '@barber/features/notifications/hooks/useNotifications'
 import LogoutButton from '@auth/components/LogoutButton'
-import { LOGO } from '@imagens/catalogo'
+import { LOGO, LOGO_SRCSET } from '@imagens/catalogo'
+import ImageWithFallback from '../ui/ImageWithFallback'
 
 // ── NavItem definition ────────────────────────────────────────────────────────
 interface NavItem {
@@ -131,13 +132,18 @@ export default function NavbarV2() {
 
         {/* Logo Header */}
         <div className="w-full mb-4 px-2">
-          <div className="relative w-full aspect-[16/9] overflow-hidden rounded-lg">
-            <img
-              src={LOGO}
-              alt="Jhoninha do Corte"
-              className="w-full h-full object-contain"
-            />
-          </div>
+          <ImageWithFallback
+            src={LOGO}
+            srcSet={LOGO_SRCSET}
+            sizes="200px"
+            alt="Jhoninha do Corte"
+            containerClassName="relative w-full aspect-[16/9] rounded-lg"
+            transparente
+            className="w-full h-full object-contain"
+            width={800}
+            height={800}
+            prioridade
+          />
         </div>
 
         {/* Divider */}

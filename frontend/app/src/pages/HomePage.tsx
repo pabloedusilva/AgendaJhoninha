@@ -4,8 +4,8 @@ import Button from '@components/ui/Button'
 import { useEffect, useState } from 'react'
 import UserInfoModal from '@components/UserInfoModal'
 import { buscarAgendamentos, buscarLoja, invalidarCacheLoja, type Loja } from '@/servicos/api'
-import { handleImageError } from '../utils/imageHelpers'
-import { LOGO } from '@imagens/catalogo'
+import ImagemOtimizada from '../components/ui/ImagemOtimizada'
+import { LOGO, LOGO_SRCSET } from '@imagens/catalogo'
 
 const DIAS_DA_SEMANA = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado']
 
@@ -149,11 +149,17 @@ export default function HomePage() {
  <div className="text-center grid gap-4 mt-40 md:mt-48">
  {/* Logo do Barbeiro */}
  <div className="mx-auto mb-2">
- <img 
- src={LOGO} 
- alt="Logo Barbeiro" 
+ <ImagemOtimizada
+ src={LOGO}
+ srcSet={LOGO_SRCSET}
+ sizes="(max-width: 480px) 200px, (max-width: 767px) 240px, 320px"
+ alt="Logo Barbeiro"
+ containerClassName="imagem-otimizada--inline rounded-3xl"
+ transparente
  className="barber-logo"
- onError={handleImageError}
+ width={800}
+ height={800}
+ prioridade
  />
  </div>
  
