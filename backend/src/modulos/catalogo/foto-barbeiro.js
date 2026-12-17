@@ -19,7 +19,7 @@
  *
  * Sem foto enviada e sem URL externa antiga, a API devolve
  * fotoUrl indefinido e os frontends mostram a imagem padrão do
- * profissional (frontend/imagens/defaults/profissional.webp).
+ * profissional (frontend/imagens/profissional/profissional.webp).
  */
 import { createHash } from 'node:crypto'
 import sharp from 'sharp'
