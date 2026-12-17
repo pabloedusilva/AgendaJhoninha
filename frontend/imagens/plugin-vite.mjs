@@ -68,6 +68,15 @@ const ALIASES_LOGO_ANTIGA = new Set([
 ])
 const LOGO_ATUAL = 'assets/images/logos/logo.webp'
 
+// Foto padrão do profissional sem imagem: o arquivo definitivo
+// (frontend/imagens/defaults/profissional.webp) é colocado
+// manualmente depois. Enquanto ele não existe, este caminho
+// responde com a imagem padrão atual — build e telas funcionam
+// antes e depois, e basta adicionar o arquivo para ele passar a
+// ser usado, sem mudar código.
+const PROFISSIONAL_PADRAO = 'assets/images/defaults/profissional.webp'
+const IMAGEM_PADRAO = 'assets/images/defaults/default.webp'
+
 function nomeVariante(caminhoPublico, largura) {
   return caminhoPublico.replace(/\.webp$/, `-${largura}w.webp`)
 }
@@ -263,10 +272,13 @@ export function imagensGlobais() {
         avisarTransicao(usouPastaAntiga)
         const variante = resolverVariante(caminho, arquivos)
         const ehLogoAntiga = ALIASES_LOGO_ANTIGA.has(caminho)
+        const ehProfissionalPadrao =
+          caminho === PROFISSIONAL_PADRAO || variante?.original === PROFISSIONAL_PADRAO
         const arquivo =
           variante?.arquivo ??
           arquivos.get(caminho) ??
-          (ehLogoAntiga ? arquivos.get(LOGO_ATUAL) : undefined)
+          (ehLogoAntiga ? arquivos.get(LOGO_ATUAL) : undefined) ??
+          (ehProfissionalPadrao ? arquivos.get(IMAGEM_PADRAO) : undefined)
         if (!arquivo) {
           // 404 de verdade: devolver o HTML da SPA numa URL de imagem
           // envenena o cache do navegador para aquela URL.
@@ -327,6 +339,26 @@ export function imagensGlobais() {
               formato: 'png',
             })
           }
+        }
+      }
+
+      // Profissional padrão ainda não adicionado: emite a imagem
+      // padrão atual nesse caminho (e nas variantes responsivas),
+      // para a opção "sem imagem" nunca responder 404.
+      const arquivoPadrao = arquivos.get(IMAGEM_PADRAO)
+      if (arquivoPadrao && !arquivos.has(PROFISSIONAL_PADRAO)) {
+        tarefas.push({
+          caminhoPublico: PROFISSIONAL_PADRAO,
+          arquivo: arquivoPadrao,
+          original: PROFISSIONAL_PADRAO,
+        })
+        for (const largura of [320, 640]) {
+          tarefas.push({
+            caminhoPublico: nomeVariante(PROFISSIONAL_PADRAO, largura),
+            arquivo: arquivoPadrao,
+            original: PROFISSIONAL_PADRAO,
+            largura,
+          })
         }
       }
 

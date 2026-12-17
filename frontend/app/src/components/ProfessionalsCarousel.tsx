@@ -1,5 +1,5 @@
 import type { Barbeiro } from '@/servicos/api'
-import { getImageSrc } from '../utils/imageHelpers'
+import { getFotoProfissionalSrcSet, getImageSrc } from '../utils/imageHelpers'
 import ImagemOtimizada from './ui/ImagemOtimizada'
 
 export default function ProfessionalsCarousel({ items, activeId, onSelect }: { items: Barbeiro[]; activeId?: string; onSelect: (p: Barbeiro) => void }) {
@@ -18,6 +18,7 @@ export default function ProfessionalsCarousel({ items, activeId, onSelect }: { i
           >
             <ImagemOtimizada
               src={getImageSrc(pro.fotoUrl)}
+              srcSet={getFotoProfissionalSrcSet(pro.fotoUrl)}
               alt={pro.nome}
               containerClassName="h-44 md:h-48 rounded-xl bg-surface border border-border mb-3"
               className="w-full h-full object-cover"

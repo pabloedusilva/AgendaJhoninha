@@ -29,14 +29,26 @@ export function invalidarCacheDisponibilidade() {
   cacheAplicacao.invalidar('estatisticas')
 }
 
-export const formatarBarbeiro = (linha) => ({
-  id: linha.id,
-  nome: linha.nome,
-  especialidade: linha.especialidade,
-  // Logo antiga gravada no banco volta como a logo atual (sem 404).
-  fotoUrl: normalizarFotoProfissional(linha.foto_url),
-  ativo: linha.ativo,
-})
+export const formatarBarbeiro = (linha) => {
+  // Foto enviada pela dashboard mora em fotos_barbeiros e é servida
+  // pela API com a versão do conteúdo na URL (cache longo sem foto
+  // velha). Sem envio, vale a URL externa antiga; sem nenhuma das
+  // duas, fotoUrl fica indefinido e a tela mostra a imagem padrão
+  // do profissional da pasta global.
+  const fotoEnviada = linha.foto_checksum
+    ? `/api/publico/barbeiros/${linha.id}/foto?v=${String(linha.foto_checksum).slice(0, 16)}`
+    : null
+  const fotoExterna = normalizarFotoProfissional(linha.foto_url)
+  return {
+    id: linha.id,
+    nome: linha.nome,
+    especialidade: linha.especialidade,
+    // Logo antiga gravada no banco volta como a logo atual (sem 404).
+    fotoUrl: fotoEnviada ?? fotoExterna,
+    fotoOrigem: fotoEnviada ? 'enviada' : fotoExterna ? 'externa' : 'sem-imagem',
+    ativo: linha.ativo,
+  }
+}
 
 export const formatarServico = (linha) => ({
   id: linha.id,
@@ -54,8 +66,11 @@ export const formatarServico = (linha) => ({
 export async function listarBarbeiros({ apenasAtivos = true } = {}) {
   return cacheAplicacao.obter(`catalogo:barbeiros:${apenasAtivos ? 'ativos' : 'todos'}`, CACHE_CATALOGO_MS, async () => {
     const { rows } = await consultar(
-      `SELECT id, nome, especialidade, foto_url, ativo FROM barbeiros
-        ${apenasAtivos ? 'WHERE ativo = TRUE' : ''} ORDER BY ordem, nome`,
+      `SELECT b.id, b.nome, b.especialidade, b.foto_url, b.ativo,
+              f.checksum AS foto_checksum
+         FROM barbeiros b
+         LEFT JOIN fotos_barbeiros f ON f.barbeiro_id = b.id
+        ${apenasAtivos ? 'WHERE b.ativo = TRUE' : ''} ORDER BY b.ordem, b.nome`,
     )
     return rows.map(formatarBarbeiro)
   })
@@ -98,21 +113,44 @@ export async function criarBarbeiro(dados) {
 }
 
 export async function atualizarBarbeiro(id, dados) {
-  const { rows } = await consultar(
-    `UPDATE barbeiros SET
-       nome = COALESCE($2, nome),
-       especialidade = COALESCE($3, especialidade),
-       foto_url = COALESCE($4, foto_url),
-       ativo = COALESCE($5, ativo),
-       ordem = COALESCE($6, ordem),
-       atualizado_em = now()
-     WHERE id = $1 RETURNING id, nome, especialidade, foto_url, ativo`,
-    [id, dados.nome ?? null, dados.especialidade ?? null, dados.fotoUrl ?? null, dados.ativo ?? null, dados.ordem ?? null],
-  )
-  if (!rows[0]) throw naoEncontrado('Barbeiro')
+  // fotoUrl presente (URL externa antiga ou null para "sem imagem")
+  // substitui a foto enviada; ausente, a foto atual fica como está.
+  // Barbeiro e foto mudam na mesma transação, sem estado no meio.
+  const barbeiro = await comTransacao(async (cliente) => {
+    const { rows } = await cliente.query(
+      `UPDATE barbeiros SET
+         nome = COALESCE($2, nome),
+         especialidade = COALESCE($3, especialidade),
+         foto_url = CASE WHEN $4 THEN $5 ELSE foto_url END,
+         ativo = COALESCE($6, ativo),
+         ordem = COALESCE($7, ordem),
+         atualizado_em = now()
+       WHERE id = $1
+       RETURNING id, nome, especialidade, foto_url, ativo`,
+      [
+        id,
+        dados.nome ?? null,
+        dados.especialidade ?? null,
+        dados.fotoUrl !== undefined,
+        dados.fotoUrl ?? null,
+        dados.ativo ?? null,
+        dados.ordem ?? null,
+      ],
+    )
+    if (!rows[0]) throw naoEncontrado('Barbeiro')
+    if (dados.fotoUrl !== undefined) {
+      await cliente.query('DELETE FROM fotos_barbeiros WHERE barbeiro_id = $1', [id])
+      return formatarBarbeiro(rows[0])
+    }
+    const { rows: fotos } = await cliente.query(
+      'SELECT checksum FROM fotos_barbeiros WHERE barbeiro_id = $1',
+      [id],
+    )
+    return formatarBarbeiro({ ...rows[0], foto_checksum: fotos[0]?.checksum ?? null })
+  })
   invalidarCacheCatalogo()
   invalidarCacheDisponibilidade()
-  return formatarBarbeiro(rows[0])
+  return barbeiro
 }
 
 export async function criarServico(dados) {
