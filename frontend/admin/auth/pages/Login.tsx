@@ -30,6 +30,7 @@ export default function Login() {
                 sizes="(max-width: 639px) 140px, 160px"
                 alt="Logo"
                 containerClassName="imagem-otimizada--inline w-[140px] sm:w-[160px] aspect-square rounded-3xl"
+                transparente
                 className="w-full h-full object-contain"
                 width={800}
                 height={800}

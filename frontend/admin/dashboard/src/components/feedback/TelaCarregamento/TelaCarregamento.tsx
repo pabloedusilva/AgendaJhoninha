@@ -40,6 +40,7 @@ export function TelaCarregamento({ children }: { children: ReactNode }) {
             <>
           <ImageWithFallback
             containerClassName="tela-carregamento__revelar rounded-3xl"
+            transparente
             className="tela-carregamento__logo"
             src={LOGO}
             srcSet={LOGO_SRCSET}

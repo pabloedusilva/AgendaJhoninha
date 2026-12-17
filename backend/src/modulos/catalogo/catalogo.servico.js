@@ -7,7 +7,7 @@ import { consultar, comTransacao } from '../../database/conexao.js'
 import { dataLocalDe, diaDaSemanaLocal, horaLocalDe, localParaUtc } from '../../utilitarios/datas.js'
 import { naoEncontrado } from '../../utilitarios/erros.js'
 import { cacheAplicacao } from '../../utilitarios/cache.js'
-import { normalizarImagemServico } from './imagens-servicos.js'
+import { normalizarFotoProfissional, normalizarImagemServico } from './imagens-servicos.js'
 
 // Leituras quentes e quase estáticas ficam em cache com tempos otimizados:
 // - Perfil/Loja: 5s (muda raramente mas precisa ser responsivo para toggles)
@@ -33,7 +33,8 @@ export const formatarBarbeiro = (linha) => ({
   id: linha.id,
   nome: linha.nome,
   especialidade: linha.especialidade,
-  fotoUrl: linha.foto_url ?? undefined,
+  // Logo antiga gravada no banco volta como a logo atual (sem 404).
+  fotoUrl: normalizarFotoProfissional(linha.foto_url),
   ativo: linha.ativo,
 })
 

@@ -57,6 +57,17 @@ function perfilImagem(caminhoPublico) {
   return PERFIS.find((perfil) => caminhoPublico.startsWith(perfil.prefixo)) ?? null
 }
 
+// Caminhos antigos da logo (pré-WebP). O arquivo não existe mais
+// com esse nome, mas registro gravado no banco, cache de service
+// worker e notificação antiga ainda podem pedir a URL: em vez de
+// 404, ela responde com a logo atual gerada em PNG transparente,
+// sem duplicar binário no repositório.
+const ALIASES_LOGO_ANTIGA = new Set([
+  'assets/images/logos/jhoninhadocorte.png',
+  'assets/images/logos/logo.png',
+])
+const LOGO_ATUAL = 'assets/images/logos/logo.webp'
+
 function nomeVariante(caminhoPublico, largura) {
   return caminhoPublico.replace(/\.webp$/, `-${largura}w.webp`)
 }
@@ -77,13 +88,13 @@ function carregarSharp() {
 const cacheOtimizacao = new Map()
 let avisouFalhaOtimizacao = false
 
-async function otimizarImagem(arquivo, caminhoPublico, largura) {
+async function otimizarImagem(arquivo, caminhoPublico, largura, formato) {
   const extensao = path.extname(arquivo).toLowerCase()
   const perfil = perfilImagem(caminhoPublico)
   if (extensao !== '.webp' && extensao !== '.png') return readFileSync(arquivo)
 
   const info = statSync(arquivo)
-  const chave = `${arquivo}|${info.mtimeMs}|${info.size}|${largura ?? 'original'}`
+  const chave = `${arquivo}|${info.mtimeMs}|${info.size}|${largura ?? 'original'}|${formato ?? extensao}`
   if (!cacheOtimizacao.has(chave)) {
     cacheOtimizacao.set(
       chave,
@@ -92,7 +103,7 @@ async function otimizarImagem(arquivo, caminhoPublico, largura) {
           const sharp = carregarSharp()
           let imagem = sharp(arquivo, { failOn: 'error' }).rotate()
           if (largura) imagem = imagem.resize({ width: largura, withoutEnlargement: true })
-          if (extensao === '.png') {
+          if (formato === 'png' || extensao === '.png') {
             // Ícones do PWA/favicon: paleta otimizada mantém o visual
             // e reduz bastante o peso sem mudar as dimensões exigidas.
             return await imagem
@@ -251,7 +262,11 @@ export function imagensGlobais() {
         const { arquivos, usouPastaAntiga } = inventario(pastaFavicon)
         avisarTransicao(usouPastaAntiga)
         const variante = resolverVariante(caminho, arquivos)
-        const arquivo = variante?.arquivo ?? arquivos.get(caminho)
+        const ehLogoAntiga = ALIASES_LOGO_ANTIGA.has(caminho)
+        const arquivo =
+          variante?.arquivo ??
+          arquivos.get(caminho) ??
+          (ehLogoAntiga ? arquivos.get(LOGO_ATUAL) : undefined)
         if (!arquivo) {
           // 404 de verdade: devolver o HTML da SPA numa URL de imagem
           // envenena o cache do navegador para aquela URL.
@@ -263,9 +278,13 @@ export function imagensGlobais() {
         const conteudo = await otimizarImagem(
           arquivo,
           variante?.original ?? caminho,
-          variante?.largura,
+          variante?.largura ?? (ehLogoAntiga ? 320 : undefined),
+          ehLogoAntiga ? 'png' : undefined,
         )
-        resposta.setHeader('Content-Type', TIPOS[path.extname(arquivo).toLowerCase()])
+        resposta.setHeader(
+          'Content-Type',
+          ehLogoAntiga ? TIPOS['.png'] : TIPOS[path.extname(arquivo).toLowerCase()],
+        )
         resposta.setHeader('Content-Length', conteudo.length)
         resposta.setHeader('Cache-Control', 'no-cache')
         resposta.end(conteudo)
@@ -294,6 +313,23 @@ export function imagensGlobais() {
         }
       }
 
+      // Aliases da logo antiga: PNG transparente gerado da logo
+      // atual, para URL gravada antiga nunca responder 404.
+      const arquivoLogo = arquivos.get(LOGO_ATUAL)
+      if (arquivoLogo) {
+        for (const alias of ALIASES_LOGO_ANTIGA) {
+          if (!arquivos.has(alias)) {
+            tarefas.push({
+              caminhoPublico: alias,
+              arquivo: arquivoLogo,
+              original: LOGO_ATUAL,
+              largura: 320,
+              formato: 'png',
+            })
+          }
+        }
+      }
+
       // Concorrência limitada para não saturar máquinas fracas no build.
       let bytesOriginais = 0
       let bytesEmitidos = 0
@@ -305,6 +341,7 @@ export function imagensGlobais() {
             tarefa.arquivo,
             tarefa.original ?? tarefa.caminhoPublico,
             tarefa.largura,
+            tarefa.formato,
           )
           if (!tarefa.largura) bytesOriginais += statSync(tarefa.arquivo).size
           bytesEmitidos += conteudo.length

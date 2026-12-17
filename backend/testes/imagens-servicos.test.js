@@ -13,8 +13,8 @@ import { readdir } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { IMAGENS_SERVICOS, ehImagemDaGaleria, normalizarImagemServico } from '../src/modulos/catalogo/imagens-servicos.js'
-import { formatarServico } from '../src/modulos/catalogo/catalogo.servico.js'
+import { IMAGENS_SERVICOS, ehImagemDaGaleria, normalizarFotoProfissional, normalizarImagemServico } from '../src/modulos/catalogo/imagens-servicos.js'
+import { formatarBarbeiro, formatarServico } from '../src/modulos/catalogo/catalogo.servico.js'
 import { esquemaServico, esquemaAtualizarServico } from '../src/rotas/validacoes.js'
 
 const servicoValido = {
@@ -77,6 +77,30 @@ describe('imagens dos serviços', () => {
       ativo: true,
     })
     assert.equal(servico.imagemUrl, '/assets/images/services/servico-barba-preto.webp')
+  })
+
+  it('foto antiga da logo volta como a logo atual, sem 404', () => {
+    for (const antiga of [
+      '/assets/images/logos/jhoninhadocorte.png',
+      '/assets/images/logos/logo.png',
+      'assets/images/logos/jhoninhadocorte.png?v=1',
+      'https://agenda-jhoninha-admin.onrender.com/assets/images/logos/jhoninhadocorte.png',
+    ]) {
+      assert.equal(normalizarFotoProfissional(antiga), '/assets/images/logos/logo.webp', antiga)
+    }
+    // Foto externa cadastrada continua passando como está.
+    assert.equal(
+      normalizarFotoProfissional('https://exemplo.com/foto.jpg'),
+      'https://exemplo.com/foto.jpg',
+    )
+    const barbeiro = formatarBarbeiro({
+      id: '00000000-0000-4000-8000-000000000001',
+      nome: 'Jhoninha do Corte',
+      especialidade: 'Barbeiro',
+      foto_url: '/assets/images/logos/jhoninhadocorte.png',
+      ativo: true,
+    })
+    assert.equal(barbeiro.fotoUrl, '/assets/images/logos/logo.webp')
   })
 
   it('toda imagem da lista existe na pasta global, e vice-versa', async () => {

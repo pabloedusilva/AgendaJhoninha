@@ -124,3 +124,46 @@ export function srcsetImagemServico(valor?: string | null): string {
   const caminho = normalizarImagemServico(valor)
   return caminho ? srcset(caminho, [320, 480, 640]) : IMAGEM_PADRAO_SRCSET
 }
+
+/**
+ * Caminhos antigos da logo, de antes da conversão para WebP e da
+ * pasta global. Registros gravados no banco (foto do profissional)
+ * e referências antigas ainda podem apontar para eles; o arquivo
+ * não existe mais com esse nome, então sem este mapa a requisição
+ * dava 404. Tudo que é logo antiga resolve para a logo atual.
+ */
+const LOGOS_ANTIGAS = new Set([
+  '/assets/images/logos/jhoninhadocorte.png',
+  '/assets/images/logos/logo.png',
+])
+
+/**
+ * URL de exibição da foto do profissional: logo antiga vira a logo
+ * atual, caminho local passa como está e URL externa só http(s).
+ * Qualquer outro esquema cai na imagem padrão.
+ */
+export function urlFotoProfissional(valor?: string | null): string {
+  if (!valor) return IMAGEM_PADRAO
+  const texto = valor.trim().replace(/\\/g, '/')
+  if (!texto) return IMAGEM_PADRAO
+  let caminho = texto
+  try {
+    caminho = new URL(texto).pathname
+  } catch {
+    caminho = texto.split(/[?#]/)[0]
+  }
+  try {
+    caminho = decodeURIComponent(caminho)
+  } catch {
+    return IMAGEM_PADRAO
+  }
+  caminho = `/${caminho.replace(/^\.?\/+/, '').replace(/\/{2,}/g, '/')}`.toLowerCase()
+  if (LOGOS_ANTIGAS.has(caminho)) return LOGO
+  if (texto.startsWith('/') && !texto.startsWith('//')) return texto
+  try {
+    const url = new URL(texto)
+    return url.protocol === 'https:' || url.protocol === 'http:' ? texto : IMAGEM_PADRAO
+  } catch {
+    return IMAGEM_PADRAO
+  }
+}

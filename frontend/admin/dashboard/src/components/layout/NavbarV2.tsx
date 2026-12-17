@@ -138,6 +138,7 @@ export default function NavbarV2() {
             sizes="200px"
             alt="Jhoninha do Corte"
             containerClassName="relative w-full aspect-[16/9] rounded-lg"
+            transparente
             className="w-full h-full object-contain"
             width={800}
             height={800}

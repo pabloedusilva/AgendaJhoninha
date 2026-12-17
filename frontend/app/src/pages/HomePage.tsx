@@ -155,6 +155,7 @@ export default function HomePage() {
  sizes="(max-width: 480px) 200px, (max-width: 767px) 240px, 320px"
  alt="Logo Barbeiro"
  containerClassName="imagem-otimizada--inline rounded-3xl"
+ transparente
  className="barber-logo"
  width={800}
  height={800}

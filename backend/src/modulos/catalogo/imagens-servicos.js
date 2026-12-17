@@ -64,6 +64,43 @@ export const ehImagemDaGaleria = (caminho) => GALERIA.has(caminho)
  * serviço antigo aparecer com a imagem escolhida, e não com a
  * imagem padrão, sem precisar corrigir o banco na mão.
  */
+/** Logo atual, único arquivo de logo da pasta global. */
+export const LOGO_ATUAL = '/assets/images/logos/logo.webp'
+
+/**
+ * Caminhos antigos da logo, de antes da conversão para WebP.
+ * A foto do profissional semeada antigamente aponta para um
+ * deles; o arquivo não existe mais, então a API devolve a logo
+ * atual em vez de um caminho que dá 404 nos dois frontends.
+ */
+const LOGOS_ANTIGAS = new Set([
+  '/assets/images/logos/jhoninhadocorte.png',
+  '/assets/images/logos/logo.png',
+])
+
+/**
+ * Normaliza a foto gravada do profissional: logo antiga vira a
+ * logo atual (mesmo com query ou URL completa de qualquer origem,
+ * descartando a origem); o restante passa como está, pois foto
+ * externa cadastrada na dashboard continua válida.
+ */
+export const normalizarFotoProfissional = (valor) => {
+  if (typeof valor !== 'string' || !valor.trim()) return valor ?? undefined
+  let caminho = valor.trim().replace(/\\/g, '/')
+  try {
+    caminho = new URL(caminho).pathname
+  } catch {
+    caminho = caminho.split(/[?#]/)[0]
+  }
+  try {
+    caminho = decodeURIComponent(caminho)
+  } catch {
+    return valor
+  }
+  caminho = `/${caminho.replace(/^\.?\/+/, '').replace(/\/{2,}/g, '/')}`.toLowerCase()
+  return LOGOS_ANTIGAS.has(caminho) ? LOGO_ATUAL : valor
+}
+
 export const normalizarImagemServico = (valor) => {
   if (typeof valor !== 'string') return null
   let caminho = valor.trim().replace(/\\/g, '/')

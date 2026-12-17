@@ -9,6 +9,8 @@
  * - srcset/sizes para o navegador baixar só a variante adequada.
  * - Falha cai uma única vez na imagem padrão da pasta global,
  *   sem loop; se até ela falhar, fica o placeholder.
+ * - `transparente` (logo): container e placeholder sem fundo,
+ *   para a transparência da imagem aparecer sobre a tela.
  */
 import { useEffect, useRef, useState } from 'react'
 import { IMAGEM_PADRAO, IMAGEM_PADRAO_SRCSET } from '@imagens/catalogo'
@@ -25,6 +27,7 @@ interface Props {
   width?: number
   height?: number
   prioridade?: boolean
+  transparente?: boolean
   draggable?: boolean
 }
 
@@ -39,6 +42,7 @@ export default function ImageWithFallback({
   width,
   height,
   prioridade = false,
+  transparente = false,
   draggable = false,
 }: Props) {
   const [carregada, setCarregada] = useState(false)
@@ -59,9 +63,15 @@ export default function ImageWithFallback({
     if (img?.complete && img.naturalWidth > 0) setCarregada(true)
   }, [srcEfetivo])
 
+  // React 18 não reconhece a prop fetchPriority (só o React 19);
+  // o atributo HTML em minúsculas mantém a prioridade sem warning.
+  const atributoPrioridade = {
+    fetchpriority: prioridade ? 'high' : 'low',
+  } as React.ImgHTMLAttributes<HTMLImageElement>
+
   return (
     <span
-      className={`imagem-otimizada ${rounded ? 'rounded-full' : containerClassName.includes('rounded-') ? '' : 'rounded-xl'} ${containerClassName}`}
+      className={`imagem-otimizada${transparente ? ' imagem-otimizada--transparente' : ''} ${rounded ? 'rounded-full' : containerClassName.includes('rounded-') ? '' : 'rounded-xl'} ${containerClassName}`}
     >
       {!carregada && <span className="imagem-otimizada__placeholder" aria-hidden="true" />}
       <img
@@ -74,7 +84,7 @@ export default function ImageWithFallback({
         height={height}
         className={`${className} imagem-otimizada__img${carregada ? ' imagem-otimizada__img--carregada' : ''}`}
         loading={prioridade ? 'eager' : 'lazy'}
-        fetchPriority={prioridade ? 'high' : 'low'}
+        {...atributoPrioridade}
         decoding="async"
         draggable={draggable}
         referrerPolicy="no-referrer"
