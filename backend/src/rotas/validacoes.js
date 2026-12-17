@@ -34,7 +34,9 @@ export const esquemaTrocarSenha = z.object({
   novaSenha: z
     .string()
     .min(10, 'A nova senha deve ter pelo menos 10 caracteres.')
-    .max(200)
+    // 72 é o limite real do bcrypt: acima disso o restante seria
+    // ignorado silenciosamente na comparação.
+    .max(72, 'A nova senha deve ter no máximo 72 caracteres.')
     .regex(/[A-Za-z]/, 'A nova senha deve ter pelo menos uma letra.')
     .regex(/\d/, 'A nova senha deve ter pelo menos um número.'),
 })

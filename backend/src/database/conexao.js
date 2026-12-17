@@ -9,8 +9,12 @@
  * - timeouts em todas as camadas (conectar, consulta, trava e
  *   transação ociosa), para nenhuma consulta travada segurar uma
  *   conexão para sempre;
- * - conexões ociosas são fechadas rápido, devolvendo capacidade ao
- *   pooler do Supabase.
+ * - conexões ociosas ficam quentes por um minuto: fechar em poucos
+ *   segundos obrigava cada rajada da dashboard a reabrir TLS e
+ *   autenticar no pooler do Supabase, e esse handshake lento
+ *   estourava o timeout de conexão ("Connection terminated due to
+ *   connection timeout"). Reutilizar a conexão quente é mais rápido
+ *   e pesa menos no banco do que reconectar toda hora.
  *
  * Todas as consultas usam parâmetros ($1, $2, ...), nunca concatenação
  * de valores vindos do cliente, para impedir SQL injection.
@@ -39,9 +43,17 @@ export const pool = new Pool({
   max: ambiente.DATABASE_POOL_MAX,
   // Sem conexões mínimas: em repouso, a API não ocupa o banco.
   min: 0,
-  idleTimeoutMillis: 10_000,
-  connectionTimeoutMillis: 5_000,
+  idleTimeoutMillis: 60_000,
+  // Abrir conexão nova no pooler (TLS + autenticação), ainda mais
+  // com o Render acordando, pode passar de 5s: o teto maior evita
+  // derrubar a requisição por handshake lento, sem esconder banco
+  // realmente fora do ar (a consulta continua com timeout próprio).
+  connectionTimeoutMillis: 10_000,
   keepAlive: true,
+  keepAliveInitialDelayMillis: 10_000,
+  // Recicla conexões muito usadas para não acumular conexão
+  // degradada no pool.
+  maxUses: 7_500,
   // O banco cancela consultas e esperas longas demais; a conexão
   // volta ao pool e a requisição falha rápido com erro genérico.
   statement_timeout: ambiente.DATABASE_TIMEOUT_MS,

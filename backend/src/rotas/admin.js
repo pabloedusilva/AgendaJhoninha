@@ -10,6 +10,7 @@ import {
   exigirOrigemPermitida,
   limiteContaSensivel,
   limiteLogin,
+  limiteLoginConta,
   limiteSessao,
   limiteInscricaoPush,
 } from '../middlewares/seguranca.js'
@@ -112,6 +113,7 @@ function responderSessao(requisicao, resposta, sessao) {
 rotasAdmin.post(
   '/autenticacao/login',
   limiteLogin,
+  limiteLoginConta,
   exigirOrigemPermitida,
   assincrono(async (requisicao, resposta) => {
     const { usuario, senha, manterConectado } = esquemaLogin.parse(requisicao.body)
