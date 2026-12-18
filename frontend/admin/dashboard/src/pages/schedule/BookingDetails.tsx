@@ -113,6 +113,16 @@ export default function BookingDetails() {
     )
   }
 
+  // Mesmo texto sutil do card do cliente: só aparece em
+  // agendamento cancelado com autor registrado pelo servidor.
+  const textoCancelamento = booking.status !== 'cancelled'
+    ? null
+    : booking.cancelledBy === 'profissional'
+      ? 'Cancelado pelo profissional. Para saber mais, entre em contato.'
+      : booking.cancelledBy === 'cliente'
+        ? `Cancelado por ${booking.cancelledByName?.trim() || booking.clientName}.`
+        : null
+
   const getStatusInfo = (status: string) => {
     const info = {
       scheduled: { label: 'Agendado', class: 'badge badge-scheduled' },
@@ -146,6 +156,10 @@ export default function BookingDetails() {
           {getStatusInfo(booking.status).label}
         </span>
       </div>
+
+      {textoCancelamento && (
+        <p className="text-sm text-text-dim -mt-4">{textoCancelamento}</p>
+      )}
 
       {/* Booking Details */}
       <div className="grid md:grid-cols-2 gap-6 animate-fade-in-delayed">

@@ -40,6 +40,14 @@ export function formatarAgendamento(linha) {
  precoCentavos: linha.preco_centavos,
  preco: linha.preco_centavos / 100,
  status: linha.status,
+ // Autor do cancelamento gravado pelo servidor no ato da transição.
+ // Cancelados anteriores à migration 008 ficam sem autor: a tela
+ // não inventa quem cancelou nesses registros antigos.
+ canceladoPor: linha.status === 'cancelado' ? (linha.cancelado_por ?? null) : null,
+ canceladoPorNome: linha.status === 'cancelado' ? (linha.cancelado_por_nome ?? null) : null,
+ canceladoEm: linha.status === 'cancelado' && linha.cancelado_em
+ ? new Date(linha.cancelado_em).toISOString()
+ : null,
  observacoes: linha.observacoes ?? undefined,
  criadoEm: new Date(linha.criado_em).toISOString(),
  }
@@ -49,7 +57,8 @@ const SELECAO_AGENDAMENTO = `
  SELECT a.id, a.barbeiro_id, b.nome AS barbeiro_nome,
  a.servico_id, s.nome AS servico_nome,
  c.nome AS cliente_nome, c.telefone AS cliente_telefone,
- a.inicio, a.fim, a.preco_centavos, a.status, a.observacoes, a.criado_em
+ a.inicio, a.fim, a.preco_centavos, a.status, a.observacoes, a.criado_em,
+ a.cancelado_por, a.cancelado_por_nome, a.cancelado_em
  FROM agendamentos a
  JOIN barbeiros b ON b.id = a.barbeiro_id
  JOIN servicos s ON s.id = a.servico_id
@@ -176,12 +185,29 @@ export async function cancelarAgendamentoDoCliente(id, telefone) {
  throw conflito('Este horário já passou e não pode ser cancelado.')
  }
  
+ // A transição só acontece a partir de 'confirmado', numa única
+ // escrita: requisição repetida ou simultânea não troca o autor
+ // já gravado nem gera segunda notificação. O nome guardado é o
+ // do cliente dono do agendamento, lido do banco, nunca o que
+ // veio no corpo da requisição.
  const { rows: atualizados } = await consultar(
- `UPDATE agendamentos SET status = 'cancelado', atualizado_em = now()
+ `UPDATE agendamentos
+ SET status = 'cancelado', cancelado_por = 'cliente',
+ cancelado_por_nome = $2, cancelado_em = now(), atualizado_em = now()
  WHERE id = $1 AND status = 'confirmado' RETURNING id`,
- [id],
+ [id, agendamento.cliente_nome],
  )
- if (atualizados.length === 0) throw conflito('Este agendamento já foi alterado. Atualize a página.')
+ if (atualizados.length === 0) {
+ // Outra requisição concluiu a transição primeiro: se o
+ // resultado final é o cancelamento, responde o estado atual
+ // sem notificar de novo; qualquer outro status é conflito.
+ const { rows: atuais } = await consultar(
+ `${SELECAO_AGENDAMENTO} WHERE a.id = $1 AND c.telefone = $2`,
+ [id, telefone],
+ )
+ if (atuais[0]?.status === 'cancelado') return formatarAgendamento(atuais[0])
+ throw conflito('Este agendamento já foi alterado. Atualize a página.')
+ }
  // Notificação interna + push equivalente ao administrador, num
  // fluxo só (sem disparo separado que duplicaria o aviso).
  await criarNotificacaoAdmin({
@@ -242,8 +268,17 @@ const TRANSICOES = {
 export async function alterarStatusAgendamento(id, novoStatus) {
  const origens = TRANSICOES[novoStatus]
  if (!origens) throw requisicaoInvalida('Status inválido.')
+ // Cancelar pelo painel grava o profissional como autor na mesma
+ // escrita da transição; reativar limpa autor, nome e instante
+ // para um cancelamento futuro começar do zero. Os demais status
+ // partem de 'confirmado', onde esses campos já estão vazios.
  const { rows } = await consultar(
- `UPDATE agendamentos SET status = $1, atualizado_em = now()
+ `UPDATE agendamentos
+ SET status = $1,
+ cancelado_por = CASE WHEN $1 = 'cancelado' THEN 'profissional' ELSE NULL END,
+ cancelado_por_nome = NULL,
+ cancelado_em = CASE WHEN $1 = 'cancelado' THEN now() ELSE NULL END,
+ atualizado_em = now()
  WHERE id = $2 AND status = ANY($3) RETURNING id`,
  [novoStatus, id, origens],
  )

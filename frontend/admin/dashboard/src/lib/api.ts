@@ -49,6 +49,11 @@ export interface AgendamentoApi {
   precoCentavos: number
   preco: number
   status: StatusAgendamentoApi
+  // Autor gravado pelo servidor; null em cancelamentos antigos,
+  // anteriores ao registro de quem cancelou.
+  canceladoPor: 'profissional' | 'cliente' | null
+  canceladoPorNome: string | null
+  canceladoEm: string | null
   observacoes?: string
   criadoEm: string
 }
@@ -687,6 +692,8 @@ export function paraBookingUi(agendamento: AgendamentoApi): Booking {
     endsAt: agendamento.fim,
     price: agendamento.precoCentavos / 100,
     status: STATUS_PARA_UI[agendamento.status],
+    cancelledBy: agendamento.canceladoPor,
+    cancelledByName: agendamento.canceladoPorNome,
     notes: agendamento.observacoes,
   }
 }
