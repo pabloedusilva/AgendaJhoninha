@@ -113,12 +113,11 @@ export default function BookingDetails() {
     )
   }
 
-  // Mesmo texto sutil do card do cliente: só aparece em
   // agendamento cancelado com autor registrado pelo servidor.
   const textoCancelamento = booking.status !== 'cancelled'
     ? null
     : booking.cancelledBy === 'profissional'
-      ? 'Cancelado pelo profissional. Para saber mais, entre em contato.'
+      ? 'Cancelado pelo profissional.'
       : booking.cancelledBy === 'cliente'
         ? `Cancelado por ${booking.cancelledByName?.trim() || booking.clientName}.`
         : null
@@ -157,8 +156,21 @@ export default function BookingDetails() {
         </span>
       </div>
 
+      {/* Informação de quem cancelou - Destacada */}
       {textoCancelamento && (
-        <p className="text-sm text-text-dim -mt-4">{textoCancelamento}</p>
+        <div className="card bg-red-500/5 border-red-500/20 animate-fade-in">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-full bg-red-500/10 flex items-center justify-center flex-shrink-0">
+              <svg className="w-5 h-5 text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+              </svg>
+            </div>
+            <div className="flex-1 min-w-0">
+              <h3 className="text-sm font-semibold text-red-400 mb-1">Agendamento Cancelado</h3>
+              <p className="text-sm text-text-dim">{textoCancelamento}</p>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Booking Details */}
