@@ -50,6 +50,7 @@ const PERFIS = [
   { prefixo: 'assets/images/logos/', larguras: [160, 320, 480, 640], qualidade: 82 },
   { prefixo: 'assets/images/background.webp', larguras: [640, 960, 1280], qualidade: 70 },
   { prefixo: 'assets/images/defaults/', larguras: [320, 640], qualidade: 76 },
+  { prefixo: 'assets/images/profissional/', larguras: [320, 640], qualidade: 76 },
   { prefixo: 'assets/images/services/', larguras: [320, 480, 640], qualidade: 74 },
 ]
 
@@ -67,6 +68,19 @@ const ALIASES_LOGO_ANTIGA = new Set([
   'assets/images/logos/logo.png',
 ])
 const LOGO_ATUAL = 'assets/images/logos/logo.webp'
+
+// Foto padrão do profissional sem imagem: o arquivo definitivo
+// (frontend/imagens/profissional/profissional.webp, pasta própria
+// do profissional) é colocado manualmente depois. Enquanto ele
+// não existe, este caminho responde com a imagem padrão geral —
+// build e telas funcionam antes e depois, e basta adicionar o
+// arquivo para ele passar a ser usado, sem mudar código. O
+// caminho anterior (defaults/profissional.webp) continua
+// respondendo como alias, para cache/registro antigo não dar 404.
+const PROFISSIONAL_PADRAO = 'assets/images/profissional/profissional.webp'
+const PROFISSIONAL_ANTIGO = 'assets/images/defaults/profissional.webp'
+const CAMINHOS_PROFISSIONAL = new Set([PROFISSIONAL_PADRAO, PROFISSIONAL_ANTIGO])
+const IMAGEM_PADRAO = 'assets/images/defaults/default.webp'
 
 function nomeVariante(caminhoPublico, largura) {
   return caminhoPublico.replace(/\.webp$/, `-${largura}w.webp`)
@@ -167,6 +181,7 @@ function inventario(pastaFavicon = 'favicon') {
     for (const [origem, prefixo] of [
       ['assets/images/logos', 'assets/images/logos'],
       ['assets/images/defaults', 'assets/images/defaults'],
+      ['assets/images/profissional', 'assets/images/profissional'],
       ['assets/images/services', 'assets/images/services'],
       ['favicon', 'favicon'],
     ]) {
@@ -191,6 +206,7 @@ function inventario(pastaFavicon = 'favicon') {
   for (const [origem, prefixo] of [
     ['logos', 'assets/images/logos'],
     ['defaults', 'assets/images/defaults'],
+    ['profissional', 'assets/images/profissional'],
     ['services', 'assets/images/services'],
     ['favicon', 'favicon'], // favicon.ico e tamanhos pequenos
     [pastaFavicon, 'favicon'], // Ícones do PWA específicos vencem
@@ -263,7 +279,20 @@ export function imagensGlobais() {
         avisarTransicao(usouPastaAntiga)
         const variante = resolverVariante(caminho, arquivos)
         const ehLogoAntiga = ALIASES_LOGO_ANTIGA.has(caminho)
+        // Variante da foto padrão resolve mesmo sem o arquivo
+        // definitivo: o original dela não está no inventário
+        // enquanto profissional.webp não foi adicionado.
+        const varianteProfissional = caminho.match(
+          /^(assets\/images\/(?:profissional|defaults)\/profissional)-(320|640)w\.webp$/,
+        )
+        const ehProfissionalPadrao =
+          CAMINHOS_PROFISSIONAL.has(caminho) ||
+          CAMINHOS_PROFISSIONAL.has(variante?.original) ||
+          Boolean(varianteProfissional)
         const arquivo =
+          (ehProfissionalPadrao
+            ? (arquivos.get(PROFISSIONAL_PADRAO) ?? arquivos.get(IMAGEM_PADRAO))
+            : undefined) ??
           variante?.arquivo ??
           arquivos.get(caminho) ??
           (ehLogoAntiga ? arquivos.get(LOGO_ATUAL) : undefined)
@@ -278,7 +307,9 @@ export function imagensGlobais() {
         const conteudo = await otimizarImagem(
           arquivo,
           variante?.original ?? caminho,
-          variante?.largura ?? (ehLogoAntiga ? 320 : undefined),
+          variante?.largura ??
+            (varianteProfissional ? Number(varianteProfissional[2]) : undefined) ??
+            (ehLogoAntiga ? 320 : undefined),
           ehLogoAntiga ? 'png' : undefined,
         )
         resposta.setHeader(
@@ -326,6 +357,35 @@ export function imagensGlobais() {
               largura: 320,
               formato: 'png',
             })
+          }
+        }
+      }
+
+      // Foto padrão do profissional: emite o caminho atual
+      // (profissional/) e o alias antigo (defaults/), com as
+      // variantes responsivas dos dois, a partir do arquivo
+      // definitivo quando ele já foi adicionado ou da imagem
+      // padrão geral enquanto isso não acontece. Assim a opção
+      // "sem imagem" e qualquer cache antigo nunca respondem 404,
+      // sem duplicar binário no repositório.
+      const arquivoProfissional =
+        arquivos.get(PROFISSIONAL_PADRAO) ?? arquivos.get(IMAGEM_PADRAO)
+      if (arquivoProfissional) {
+        for (const caminhoProfissional of CAMINHOS_PROFISSIONAL) {
+          if (!arquivos.has(caminhoProfissional)) {
+            tarefas.push({
+              caminhoPublico: caminhoProfissional,
+              arquivo: arquivoProfissional,
+              original: caminhoProfissional,
+            })
+            for (const largura of [320, 640]) {
+              tarefas.push({
+                caminhoPublico: nomeVariante(caminhoProfissional, largura),
+                arquivo: arquivoProfissional,
+                original: caminhoProfissional,
+                largura,
+              })
+            }
           }
         }
       }

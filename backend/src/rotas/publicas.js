@@ -7,6 +7,7 @@ import { Router } from 'express'
 import { assincrono } from '../middlewares/erros.js'
 import { limiteAgendamento, limiteLeituraPublica, limiteInscricaoPush } from '../middlewares/seguranca.js'
 import { listarBarbeiros, listarServicos, resumoPublico } from '../modulos/catalogo/catalogo.servico.js'
+import { buscarFotoBarbeiro } from '../modulos/catalogo/foto-barbeiro.js'
 import { horariosDoDia } from '../modulos/disponibilidade/disponibilidade.servico.js'
 import {
   cancelarAgendamentoDoCliente,
@@ -56,6 +57,39 @@ rotasPublicas.get(
   assincrono(async (_requisicao, resposta) => {
     cachePublico(resposta)
     resposta.json({ barbeiros: await listarBarbeiros() })
+  }),
+)
+
+// Foto enviada do profissional, servida do banco já em WebP
+// limitado. A URL carrega a versão do conteúdo (checksum), então o
+// cache pode ser longo e imutável: trocar a foto muda a URL.
+// Miniatura com ?tamanho=miniatura para cards pequenos.
+rotasPublicas.get(
+  '/barbeiros/:id/foto',
+  limiteLeituraPublica,
+  assincrono(async (requisicao, resposta) => {
+    const id = uuid.parse(requisicao.params.id)
+    const miniatura = requisicao.query.tamanho === 'miniatura'
+    const foto = await buscarFotoBarbeiro(id, { miniatura })
+    if (!foto) {
+      return resposta.status(404).json({
+        erro: { codigo: 'foto_nao_encontrada', mensagem: 'Foto não encontrada.' },
+      })
+    }
+    const etag = `"${foto.checksum}${miniatura ? '-miniatura' : ''}"`
+    resposta.set({
+      'Content-Type': foto.tipo_mime,
+      'Content-Length': foto.conteudo.length,
+      'Content-Disposition': 'inline; filename="foto-profissional.webp"',
+      'Cache-Control': 'public, max-age=31536000, immutable',
+      ETag: etag,
+      'X-Content-Type-Options': 'nosniff',
+      // Os frontends vivem em origens diferentes da API; sem isto o
+      // navegador bloquearia a foto dentro da página do cliente.
+      'Cross-Origin-Resource-Policy': 'cross-origin',
+    })
+    if (requisicao.get('if-none-match') === etag) return resposta.status(304).end()
+    return resposta.send(foto.conteudo)
   }),
 )
 

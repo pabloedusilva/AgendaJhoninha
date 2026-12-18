@@ -171,6 +171,24 @@ export const limiteSessao = rateLimit({
   message: respostaLimite,
 })
 
+// Upload da foto do profissional: ação rara do administrador, com
+// processamento de imagem no servidor. Teto por administrador + IP
+// impede encher o banco ou saturar a API trocando a foto em loop.
+export const limiteUploadFoto = rateLimit({
+  windowMs: 60 * 60_000,
+  limit: 30,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  keyGenerator: (requisicao) =>
+    `upload-foto:${requisicao.administrador?.id ?? 'anonimo'}:${requisicao.ip}`,
+  message: {
+    erro: {
+      codigo: 'muitas_tentativas',
+      mensagem: 'Muitas trocas de foto em pouco tempo. Aguarde e tente novamente.',
+    },
+  },
+})
+
 export const limiteAgendamento = rateLimit({
   windowMs: 60 * 60_000,
   limit: 20,

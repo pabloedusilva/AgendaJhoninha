@@ -10,7 +10,11 @@
  *
  * Estrutura da pasta global:
  *   logos/      logo.webp
- *   defaults/   default.webp (imagem padrão)
+ *   defaults/   default.webp (imagem padrão geral)
+ *   profissional/ profissional.webp (foto padrão do profissional
+ *               sem imagem, colocada manualmente nesta pasta;
+ *               enquanto ela não existe, o plugin emite a imagem
+ *               padrão geral nesse caminho)
  *   services/   galeria oficial dos serviços (modal da dashboard)
  *   favicon/    favicons e ícones do PWA
  *   background.webp
@@ -31,6 +35,12 @@ export const VERSAO_IMAGENS = '3'
 
 export const LOGO = `/assets/images/logos/logo.webp?v=${VERSAO_IMAGENS}`
 export const IMAGEM_PADRAO = `/assets/images/defaults/default.webp?v=${VERSAO_IMAGENS}`
+// Foto exibida quando o profissional está "sem imagem". O arquivo
+// é colocado manualmente em frontend/imagens/profissional/profissional.webp
+// (quadrado, recomendado 800x800); antes disso, o plugin do Vite
+// emite a imagem padrão nesse mesmo caminho, sem quebrar build nem
+// tela. Ao trocar o arquivo mantendo o nome, suba VERSAO_IMAGENS.
+export const IMAGEM_PROFISSIONAL_PADRAO = `/assets/images/profissional/profissional.webp?v=${VERSAO_IMAGENS}`
 export const BACKGROUND = `/assets/images/background.webp?v=${VERSAO_IMAGENS}`
 
 // Variantes responsivas geradas no build pelo plugin da pasta global
@@ -45,6 +55,10 @@ function srcset(caminho: string, larguras: readonly number[]): string {
 
 export const LOGO_SRCSET = srcset('/assets/images/logos/logo.webp', [160, 320, 480, 640])
 export const IMAGEM_PADRAO_SRCSET = srcset('/assets/images/defaults/default.webp', [320, 640])
+export const IMAGEM_PROFISSIONAL_PADRAO_SRCSET = srcset(
+  '/assets/images/profissional/profissional.webp',
+  [320, 640],
+)
 export const BACKGROUND_SRCSET = srcset('/assets/images/background.webp', [640, 960, 1280])
 
 /** Galeria oficial oferecida no modal de adicionar/editar serviço. */
@@ -140,12 +154,15 @@ const LOGOS_ANTIGAS = new Set([
 /**
  * URL de exibição da foto do profissional: logo antiga vira a logo
  * atual, caminho local passa como está e URL externa só http(s).
- * Qualquer outro esquema cai na imagem padrão.
+ * Sem foto, vazia ou com esquema estranho: imagem padrão do
+ * profissional. Foto enviada pela dashboard chega como caminho da
+ * API (/api/publico/barbeiros/:id/foto) e passa como está; quem
+ * resolve a origem da API é o helper de cada frontend.
  */
 export function urlFotoProfissional(valor?: string | null): string {
-  if (!valor) return IMAGEM_PADRAO
+  if (!valor) return IMAGEM_PROFISSIONAL_PADRAO
   const texto = valor.trim().replace(/\\/g, '/')
-  if (!texto) return IMAGEM_PADRAO
+  if (!texto) return IMAGEM_PROFISSIONAL_PADRAO
   let caminho = texto
   try {
     caminho = new URL(texto).pathname
@@ -155,15 +172,23 @@ export function urlFotoProfissional(valor?: string | null): string {
   try {
     caminho = decodeURIComponent(caminho)
   } catch {
-    return IMAGEM_PADRAO
+    return IMAGEM_PROFISSIONAL_PADRAO
   }
   caminho = `/${caminho.replace(/^\.?\/+/, '').replace(/\/{2,}/g, '/')}`.toLowerCase()
   if (LOGOS_ANTIGAS.has(caminho)) return LOGO
+  // Caminho anterior da foto padrão (pasta defaults/): registro ou
+  // cache antigo resolve para a pasta profissional/ atual.
+  if (
+    caminho === '/assets/images/defaults/profissional.webp' ||
+    /^\/assets\/images\/defaults\/profissional-\d+w\.webp$/.test(caminho)
+  ) {
+    return IMAGEM_PROFISSIONAL_PADRAO
+  }
   if (texto.startsWith('/') && !texto.startsWith('//')) return texto
   try {
     const url = new URL(texto)
-    return url.protocol === 'https:' || url.protocol === 'http:' ? texto : IMAGEM_PADRAO
+    return url.protocol === 'https:' || url.protocol === 'http:' ? texto : IMAGEM_PROFISSIONAL_PADRAO
   } catch {
-    return IMAGEM_PADRAO
+    return IMAGEM_PROFISSIONAL_PADRAO
   }
 }
