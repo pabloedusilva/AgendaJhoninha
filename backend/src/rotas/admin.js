@@ -3,15 +3,17 @@
  * Todas exigem access token de admin, exceto login/refresh/logout,
  * que são protegidas por rate limit e verificação de Origin.
  */
-import { Router } from 'express'
+import express, { Router } from 'express'
 import { assincrono } from '../middlewares/erros.js'
 import { exigirAdmin } from '../middlewares/autenticacao.js'
 import {
   exigirOrigemPermitida,
   limiteContaSensivel,
   limiteLogin,
+  limiteLoginConta,
   limiteSessao,
   limiteInscricaoPush,
+  limiteUploadFoto,
 } from '../middlewares/seguranca.js'
 import {
   NOME_COOKIE_REFRESH,
@@ -40,6 +42,11 @@ import {
   obterPerfil,
   removerBloqueio,
 } from '../modulos/catalogo/catalogo.servico.js'
+import {
+  LIMITE_UPLOAD_BYTES,
+  removerFotoBarbeiro,
+  salvarFotoBarbeiro,
+} from '../modulos/catalogo/foto-barbeiro.js'
 import {
   alterarStatusAgendamento,
   buscarAgendamentoAdmin,
@@ -112,6 +119,7 @@ function responderSessao(requisicao, resposta, sessao) {
 rotasAdmin.post(
   '/autenticacao/login',
   limiteLogin,
+  limiteLoginConta,
   exigirOrigemPermitida,
   assincrono(async (requisicao, resposta) => {
     const { usuario, senha, manterConectado } = esquemaLogin.parse(requisicao.body)
@@ -260,6 +268,54 @@ rotasAdmin.delete(
   '/barbeiros/:id',
   assincrono(async (requisicao, resposta) => {
     resposta.json({ barbeiro: await desativarBarbeiro(uuid.parse(requisicao.params.id)) })
+  }),
+)
+
+// Foto do profissional enviada do aparelho: o corpo é o arquivo
+// binário direto, sem multipart e sem nome de arquivo — nada do
+// cliente vira caminho no servidor. O teto de 5 MB é aplicado na
+// leitura do corpo, antes de qualquer processamento; tipo real,
+// dimensões e reprocessamento em WebP limitado ficam no serviço.
+// Origin obrigatória porque a dashboard é a única cliente e a
+// requisição muda estado com credencial de administrador.
+const lerFotoEnviada = express.raw({
+  type: ['image/jpeg', 'image/png', 'image/webp'],
+  limit: LIMITE_UPLOAD_BYTES,
+})
+
+rotasAdmin.put(
+  '/barbeiros/:id/foto',
+  limiteUploadFoto,
+  exigirOrigemPermitida,
+  (requisicao, resposta, proximo) => {
+    lerFotoEnviada(requisicao, resposta, (erro) => {
+      if (erro?.type === 'entity.too.large') {
+        return resposta.status(413).json({
+          erro: {
+            codigo: 'foto_muito_grande',
+            mensagem: 'A foto passa de 5 MB. Escolha uma imagem menor.',
+          },
+        })
+      }
+      return proximo(erro)
+    })
+  },
+  assincrono(async (requisicao, resposta) => {
+    const id = uuid.parse(requisicao.params.id)
+    const foto = await salvarFotoBarbeiro(id, requisicao.body)
+    resposta.json({ foto })
+  }),
+)
+
+// "Sem imagem" no modal: apaga a foto enviada e a URL antiga; a
+// tela passa a mostrar a imagem padrão do profissional.
+rotasAdmin.delete(
+  '/barbeiros/:id/foto',
+  limiteUploadFoto,
+  exigirOrigemPermitida,
+  assincrono(async (requisicao, resposta) => {
+    await removerFotoBarbeiro(uuid.parse(requisicao.params.id))
+    resposta.status(204).end()
   }),
 )
 

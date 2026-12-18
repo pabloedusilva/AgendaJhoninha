@@ -8,12 +8,16 @@ import { cabecalhosSeguranca, corsConfigurado, limiteGlobal } from './middleware
 import { rotasPublicas } from './rotas/publicas.js'
 import { rotasAdmin } from './rotas/admin.js'
 import { registrarRotasSaude } from './rotas/saude.js'
+import { ambiente } from './config/ambiente.js'
 
 export function criarApp() {
   const app = express()
   app.disable('x-powered-by')
-  // Render fica atrás de um proxy; necessário para rate limit por IP real.
-  app.set('trust proxy', 1)
+  // Um proxy confiável (Render) só quando ele existe de verdade:
+  // é o que faz rate limit enxergar o IP real e requisicao.secure
+  // refletir o HTTPS original. Fora disso, X-Forwarded-* de
+  // qualquer cliente é ignorado.
+  app.set('trust proxy', ambiente.confiarProxy ? 1 : false)
 
   app.use(cabecalhosSeguranca)
   app.use(corsConfigurado)

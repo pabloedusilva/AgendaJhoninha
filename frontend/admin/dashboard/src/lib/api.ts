@@ -49,6 +49,11 @@ export interface AgendamentoApi {
   precoCentavos: number
   preco: number
   status: StatusAgendamentoApi
+  // Autor gravado pelo servidor; null em cancelamentos antigos,
+  // anteriores ao registro de quem cancelou.
+  canceladoPor: 'profissional' | 'cliente' | null
+  canceladoPorNome: string | null
+  canceladoEm: string | null
   observacoes?: string
   criadoEm: string
 }
@@ -76,13 +81,17 @@ export interface BarbeiroApi {
   nome: string
   especialidade?: string
   fotoUrl?: string
+  // enviada = arquivo do aparelho no banco; externa = URL antiga;
+  // sem-imagem = tela mostra a imagem padrão do profissional.
+  fotoOrigem?: 'enviada' | 'externa' | 'sem-imagem'
   ativo: boolean
 }
 
 export interface DadosBarbeiro {
   nome: string
   especialidade?: string
-  fotoUrl?: string
+  // null limpa a foto (opção "sem imagem" do modal).
+  fotoUrl?: string | null
   ordem?: number
   ativo?: boolean
 }
@@ -219,6 +228,8 @@ function notificarSessaoExpirada(): void {
 interface OpcoesRequisicao {
   metodo?: string
   corpo?: unknown
+  /** Arquivo binário enviado direto no corpo (upload da foto). */
+  corpoBinario?: Blob
   /** Envia o Bearer token (padrão: true). Login/renovar/logout não enviam. */
   autenticado?: boolean
   /** Permite a tentativa única de renovação em 401 (padrão: true). */
@@ -228,6 +239,9 @@ interface OpcoesRequisicao {
 async function executar<T>(caminho: string, opcoes: OpcoesRequisicao): Promise<T> {
   const cabecalhos: Record<string, string> = {}
   if (opcoes.corpo !== undefined) cabecalhos['Content-Type'] = 'application/json'
+  if (opcoes.corpoBinario) {
+    cabecalhos['Content-Type'] = opcoes.corpoBinario.type || 'application/octet-stream'
+  }
   if (opcoes.autenticado !== false && accessToken) {
     cabecalhos.Authorization = `Bearer ${accessToken}`
   }
@@ -238,7 +252,9 @@ async function executar<T>(caminho: string, opcoes: OpcoesRequisicao): Promise<T
       method: opcoes.metodo ?? 'GET',
       headers: cabecalhos,
       credentials: 'include',
-      body: opcoes.corpo !== undefined ? JSON.stringify(opcoes.corpo) : undefined,
+      body:
+        opcoes.corpoBinario ??
+        (opcoes.corpo !== undefined ? JSON.stringify(opcoes.corpo) : undefined),
     })
   } catch {
     // Backend caiu durante o uso: a tela de carregamento
@@ -541,6 +557,27 @@ export async function desativarBarbeiro(id: string): Promise<BarbeiroApi> {
   return barbeiro
 }
 
+/**
+ * Envia a foto escolhida no aparelho. O arquivo vai binário direto
+ * no corpo (sem nome de arquivo): o backend confere o tipo real,
+ * reprocessa em WebP limitado e grava no banco substituindo a foto
+ * anterior do mesmo profissional.
+ */
+export async function enviarFotoBarbeiro(
+  id: string,
+  arquivo: File,
+): Promise<{ fotoUrl: string; tamanhoBytes: number }> {
+  const { foto } = await requisicao<{
+    foto: { fotoUrl: string; tamanhoBytes: number }
+  }>(`/api/admin/barbeiros/${id}/foto`, { metodo: 'PUT', corpoBinario: arquivo })
+  return foto
+}
+
+/** Opção "sem imagem": apaga a foto enviada e a URL antiga. */
+export async function removerFotoBarbeiro(id: string): Promise<void> {
+  await requisicao<void>(`/api/admin/barbeiros/${id}/foto`, { metodo: 'DELETE' })
+}
+
 export async function listarServicos(): Promise<ServicoApi[]> {
   const { servicos } = await requisicao<{ servicos: ServicoApi[] }>('/api/admin/servicos')
   return servicos
@@ -687,6 +724,8 @@ export function paraBookingUi(agendamento: AgendamentoApi): Booking {
     endsAt: agendamento.fim,
     price: agendamento.precoCentavos / 100,
     status: STATUS_PARA_UI[agendamento.status],
+    cancelledBy: agendamento.canceladoPor,
+    cancelledByName: agendamento.canceladoPorNome,
     notes: agendamento.observacoes,
   }
 }

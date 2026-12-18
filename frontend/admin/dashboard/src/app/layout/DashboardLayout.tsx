@@ -7,7 +7,8 @@ import { useNotifications } from '@barber/features/notifications/hooks/useNotifi
 import { useNavbarPreference } from '@barber/hooks/useNavbarPreference'
 import NavbarV2 from '@barber/components/layout/NavbarV2'
 import LogoutButton from '@auth/components/LogoutButton'
-import { LOGO } from '@imagens/catalogo'
+import { LOGO, LOGO_SRCSET } from '@imagens/catalogo'
+import ImageWithFallback from '../../components/ui/ImageWithFallback'
 
 export default function DashboardLayout() {
   const { navbarStyle } = useNavbarPreference()
@@ -109,13 +110,18 @@ export default function DashboardLayout() {
           {/* Logo */}
           <div className="p-6 border-b border-border">
             <div className="w-full">
-              <div className="relative w-full aspect-[16/9] overflow-hidden rounded-lg">
-                <img
-                  src={LOGO}
-                  alt="Jhoninha do Corte"
-                  className="w-full h-full object-contain"
-                />
-              </div>
+              <ImageWithFallback
+                src={LOGO}
+                srcSet={LOGO_SRCSET}
+                sizes="200px"
+                alt="Jhoninha do Corte"
+                containerClassName="relative w-full aspect-[16/9] rounded-lg"
+                transparente
+                className="w-full h-full object-contain"
+                width={800}
+                height={800}
+                prioridade
+              />
             </div>
           </div>
 
@@ -161,13 +167,18 @@ export default function DashboardLayout() {
           <div className="flex items-center justify-between px-4 md:px-6 py-4">
             {/* Logo for Mobile */}
             <div className="flex items-center gap-3 lg:hidden">
-              <div className="w-24 h-10 overflow-hidden rounded-lg">
-                <img
-                  src={LOGO}
-                  alt="Jhoninha do Corte"
-                  className="w-full h-full object-contain"
-                />
-              </div>
+              <ImageWithFallback
+                src={LOGO}
+                srcSet={LOGO_SRCSET}
+                sizes="200px"
+                alt="Jhoninha do Corte"
+                containerClassName="w-24 h-10 rounded-lg"
+                transparente
+                className="w-full h-full object-contain"
+                width={800}
+                height={800}
+                prioridade
+              />
             </div>
 
             <div className="flex items-center gap-4 ml-auto">

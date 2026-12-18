@@ -23,14 +23,19 @@
     <link rel="manifest" href="/manifest.json" crossorigin="use-credentials" />
     
     <!-- iOS Splash Screens -->
-    <link rel="apple-touch-startup-image" href="/favicon/icon-512.png?v=2" />
+    <link rel="apple-touch-startup-image" href="/favicon/icon-512.png?v=3" />
     
     <!-- Favicon and App Icons -->
-    <link rel="icon" type="image/x-icon" href="/favicon/favicon.ico?v=2" />
-    <link rel="icon" type="image/png" sizes="32x32" href="/favicon/favicon-32x32.png?v=2" />
-    <link rel="icon" type="image/png" sizes="16x16" href="/favicon/favicon-16x16.png?v=2" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/favicon/apple-touch-icon.png?v=2" />
+    <link rel="icon" type="image/x-icon" href="/favicon/favicon.ico?v=3" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon/favicon-32x32.png?v=3" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon/favicon-16x16.png?v=3" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/favicon/apple-touch-icon.png?v=3" />
     
+    <!-- Logo crítica (login/menu): preload responsivo. -->
+    <link rel="preload" as="image" type="image/webp" fetchpriority="high"
+      imagesrcset="/assets/images/logos/logo-160w.webp?v=3 160w, /assets/images/logos/logo-320w.webp?v=3 320w, /assets/images/logos/logo-480w.webp?v=3 480w, /assets/images/logos/logo-640w.webp?v=3 640w"
+      imagesizes="200px" />
+
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue:wght@400&family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">

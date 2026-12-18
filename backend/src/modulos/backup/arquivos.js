@@ -1,9 +1,10 @@
 /**
  * Proteção dos arquivos/imagens referenciados pelo banco.
  *
- * Realidade atual do AgendaJhoninha: não há upload nem Supabase
- * Storage — fotos de barbeiros e imagens de serviços são URLs
- * externas (foto_url/imagem_url). Se o hospedeiro dessas imagens
+ * Realidade atual do AgendaJhoninha: a foto enviada do profissional
+ * mora no próprio banco (fotos_barbeiros) e já vai no dump; o que
+ * continua fora são URLs externas antigas (foto_url) e as imagens
+ * de serviços da galeria (imagem_url). Se o hospedeiro dessas imagens
  * sumir, o banco continua apontando para o vazio. Por isso o
  * backup baixa uma cópia de cada imagem referenciada para o R2,
  * pulando as que não mudaram (comparação por SHA-256 com o

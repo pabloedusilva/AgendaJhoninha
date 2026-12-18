@@ -73,8 +73,9 @@
   left: 0;
   right: 0;
   height: 60vh;
-  /* Pasta global de imagens (frontend/imagens/background.webp); ?v= fura cache antigo */
-  background-image: url('/assets/images/background.webp?v=2');
+  /* Pasta global de imagens; variante responsiva gerada no build
+     e ?v= furando cache antigo. Celular baixa a menor. */
+  background-image: url('/assets/images/background-640w.webp?v=3');
   background-size: cover;
   background-position: center top;
   background-repeat: no-repeat;
@@ -101,6 +102,31 @@
   background: linear-gradient(to bottom, transparent, var(--bg));
   z-index: 2;
   pointer-events: none;
+}
+
+@media (min-width: 641px) {
+  .hero-background {
+    background-image: url('/assets/images/background-960w.webp?v=3');
+  }
+}
+
+@media (min-width: 1025px) {
+  .hero-background {
+    background-image: url('/assets/images/background-1280w.webp?v=3');
+  }
+}
+
+@media (min-width: 1601px) {
+  .hero-background {
+    background-image: url('/assets/images/background.webp?v=3');
+  }
+}
+
+/* Economia de dados: fundo na menor variante, visual preservado. */
+@media (prefers-reduced-data: reduce) {
+  .hero-background {
+    background-image: url('/assets/images/background-640w.webp?v=3');
+  }
 }
 
 @media (max-width: 768px) {

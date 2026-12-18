@@ -89,6 +89,11 @@ export interface Agendamento {
   precoCentavos: number
   preco: number
   status: StatusAgendamento
+  // Autor gravado pelo servidor; null em cancelamentos antigos,
+  // anteriores ao registro de quem cancelou.
+  canceladoPor: 'profissional' | 'cliente' | null
+  canceladoPorNome: string | null
+  canceladoEm: string | null
   observacoes?: string
   criadoEm: string // ISO
 }

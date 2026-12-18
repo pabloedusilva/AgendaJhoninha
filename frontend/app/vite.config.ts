@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import { fileURLToPath } from 'url'
 import path from 'path'
@@ -8,8 +8,56 @@ import { imagensGlobais } from '../imagens/plugin-vite.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
-export default defineConfig({
-  plugins: [imagensGlobais(), react()],
+export default defineConfig(({ mode }) => {
+  // Título e URL pública vêm do .env (VITE_APP_NOME/VITE_APP_URL),
+  // nunca fixos no código: cada serviço é hospedado separadamente.
+  const env = loadEnv(mode, process.cwd(), '')
+  // Conexões da rede local (Wi-Fi) só existem em development:
+  // em qualquer outro modo o servidor fica só nesta máquina e
+  // nenhum endereço de rede aparece no terminal.
+  const desenvolvimento = mode === 'development'
+  return {
+  plugins: [
+    {
+      // Exibição do npm run dev: só título e URL, vindos do .env.
+      name: 'exibicao-terminal',
+      apply: 'serve' as const,
+      configureServer(servidor: any) {
+        servidor.printUrls = () => {
+          const titulo = (env.VITE_APP_NOME || 'AgendaJhoninha - App')
+            .replace(/[\u0000-\u001f\u007f]/g, ' ')
+            .toUpperCase()
+          const limpar = (valor: string) => valor.replace(/[\u0000-\u001f\u007f]/g, ' ')
+          const url = limpar(servidor.resolvedUrls?.local?.[0] || env.VITE_APP_URL || '')
+          // Em development, também os endereços da rede local para
+          // abrir de outro dispositivo no mesmo Wi-Fi.
+          const rede = desenvolvimento ? (servidor.resolvedUrls?.network ?? []) : []
+          const linhas = [
+            '',
+            `URL   ${url}`,
+            ...rede.map((endereco: string) => `Rede  ${limpar(endereco)}`),
+          ]
+          const largura = Math.max(titulo.length, ...linhas.map((linha) => linha.length)) + 2
+          // Título em maiúsculas e centralizado na caixa.
+          const margemTitulo = Math.max(largura - titulo.length, 0)
+          const tituloCentralizado =
+            ' '.repeat(Math.floor(margemTitulo / 2)) +
+            titulo +
+            ' '.repeat(Math.ceil(margemTitulo / 2))
+          console.log(
+            [
+              `╔${'═'.repeat(largura)}╗`,
+              `║${tituloCentralizado}║`,
+              ...linhas.map((linha) => `║ ${linha.padEnd(largura - 1)}║`),
+              `╚${'═'.repeat(largura)}╝`,
+            ].join('\n'),
+          )
+        }
+      },
+    },
+    imagensGlobais(),
+    react(),
+  ],
   publicDir: 'public',
   resolve: {
     alias: {
@@ -24,7 +72,7 @@ export default defineConfig({
     },
   },
   server: {
-    host: '0.0.0.0', // Permite acesso de outros dispositivos
+    host: desenvolvimento ? '0.0.0.0' : '127.0.0.1', // Rede local só em development
     port: 5173,
     open: false, // Não abrir automaticamente o navegador
     fs: {
@@ -38,4 +86,5 @@ export default defineConfig({
   build: {
     outDir: 'dist',
   },
+  }
 })

@@ -34,7 +34,9 @@ export const esquemaTrocarSenha = z.object({
   novaSenha: z
     .string()
     .min(10, 'A nova senha deve ter pelo menos 10 caracteres.')
-    .max(200)
+    // 72 é o limite real do bcrypt: acima disso o restante seria
+    // ignorado silenciosamente na comparação.
+    .max(72, 'A nova senha deve ter no máximo 72 caracteres.')
     .regex(/[A-Za-z]/, 'A nova senha deve ter pelo menos uma letra.')
     .regex(/\d/, 'A nova senha deve ter pelo menos um número.'),
 })
@@ -67,7 +69,23 @@ export const esquemaCancelarCliente = z.object({ telefone })
 export const esquemaBarbeiro = z.object({
   nome: z.string().trim().min(2).max(120),
   especialidade: z.string().trim().max(80).optional(),
-  fotoUrl: z.string().url().max(500).optional(),
+  // URL externa é só compatibilidade com cadastro antigo: o fluxo
+  // atual envia o arquivo do aparelho. null significa "sem imagem"
+  // e limpa foto enviada e URL antiga na mesma atualização.
+  fotoUrl: z
+    .string()
+    .url()
+    .max(500)
+    .refine((valor) => {
+      try {
+        const url = new URL(valor)
+        return (url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password
+      } catch {
+        return false
+      }
+    }, 'Endereço de foto inválido.')
+    .nullable()
+    .optional(),
   ordem: z.number().int().min(0).max(999).optional(),
 })
 

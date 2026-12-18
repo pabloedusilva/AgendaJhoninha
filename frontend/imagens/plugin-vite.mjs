@@ -18,6 +18,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
 
 const pastaGlobal = path.dirname(fileURLToPath(import.meta.url))
 const pastaFrontend = path.resolve(pastaGlobal, '..')
@@ -36,6 +37,128 @@ const TIPOS = {
   '.webp': 'image/webp',
   '.ico': 'image/x-icon',
   '.svg': 'image/svg+xml',
+}
+
+
+// Perfis de otimização por tipo de imagem. As variantes responsivas
+// são geradas no build (e sob demanda em dev) com o sharp que cada
+// frontend já tem como dependência de desenvolvimento: nenhum
+// binário duplicado entra no repositório e o navegador baixa só a
+// largura adequada à tela. Os caminhos públicos originais continuam
+// existindo, também recomprimidos, para compatibilidade.
+const PERFIS = [
+  { prefixo: 'assets/images/logos/', larguras: [160, 320, 480, 640], qualidade: 82 },
+  { prefixo: 'assets/images/background.webp', larguras: [640, 960, 1280], qualidade: 70 },
+  { prefixo: 'assets/images/defaults/', larguras: [320, 640], qualidade: 76 },
+  { prefixo: 'assets/images/profissional/', larguras: [320, 640], qualidade: 76 },
+  { prefixo: 'assets/images/services/', larguras: [320, 480, 640], qualidade: 74 },
+]
+
+function perfilImagem(caminhoPublico) {
+  return PERFIS.find((perfil) => caminhoPublico.startsWith(perfil.prefixo)) ?? null
+}
+
+// Caminhos antigos da logo (pré-WebP). O arquivo não existe mais
+// com esse nome, mas registro gravado no banco, cache de service
+// worker e notificação antiga ainda podem pedir a URL: em vez de
+// 404, ela responde com a logo atual gerada em PNG transparente,
+// sem duplicar binário no repositório.
+const ALIASES_LOGO_ANTIGA = new Set([
+  'assets/images/logos/jhoninhadocorte.png',
+  'assets/images/logos/logo.png',
+])
+const LOGO_ATUAL = 'assets/images/logos/logo.webp'
+
+// Foto padrão do profissional sem imagem: o arquivo definitivo
+// (frontend/imagens/profissional/profissional.webp, pasta própria
+// do profissional) é colocado manualmente depois. Enquanto ele
+// não existe, este caminho responde com a imagem padrão geral —
+// build e telas funcionam antes e depois, e basta adicionar o
+// arquivo para ele passar a ser usado, sem mudar código. O
+// caminho anterior (defaults/profissional.webp) continua
+// respondendo como alias, para cache/registro antigo não dar 404.
+const PROFISSIONAL_PADRAO = 'assets/images/profissional/profissional.webp'
+const PROFISSIONAL_ANTIGO = 'assets/images/defaults/profissional.webp'
+const CAMINHOS_PROFISSIONAL = new Set([PROFISSIONAL_PADRAO, PROFISSIONAL_ANTIGO])
+const IMAGEM_PADRAO = 'assets/images/defaults/default.webp'
+
+function nomeVariante(caminhoPublico, largura) {
+  return caminhoPublico.replace(/\.webp$/, `-${largura}w.webp`)
+}
+
+let sharpCarregado
+function carregarSharp() {
+  if (!sharpCarregado) {
+    // sharp é dependência de desenvolvimento de cada frontend;
+    // resolve a partir da raiz do frontend que está buildando.
+    const requireDoFrontend = createRequire(path.join(process.cwd(), 'package.json'))
+    sharpCarregado = requireDoFrontend('sharp')
+  }
+  return sharpCarregado
+}
+
+// Cache em memória das otimizações em dev, invalidado pela
+// modificação do arquivo de origem.
+const cacheOtimizacao = new Map()
+let avisouFalhaOtimizacao = false
+
+async function otimizarImagem(arquivo, caminhoPublico, largura, formato) {
+  const extensao = path.extname(arquivo).toLowerCase()
+  const perfil = perfilImagem(caminhoPublico)
+  if (extensao !== '.webp' && extensao !== '.png') return readFileSync(arquivo)
+
+  const info = statSync(arquivo)
+  const chave = `${arquivo}|${info.mtimeMs}|${info.size}|${largura ?? 'original'}|${formato ?? extensao}`
+  if (!cacheOtimizacao.has(chave)) {
+    cacheOtimizacao.set(
+      chave,
+      (async () => {
+        try {
+          const sharp = carregarSharp()
+          let imagem = sharp(arquivo, { failOn: 'error' }).rotate()
+          if (largura) imagem = imagem.resize({ width: largura, withoutEnlargement: true })
+          if (formato === 'png' || extensao === '.png') {
+            // Ícones do PWA/favicon: paleta otimizada mantém o visual
+            // e reduz bastante o peso sem mudar as dimensões exigidas.
+            return await imagem
+              .png({ palette: true, quality: 92, compressionLevel: 9, effort: 10 })
+              .toBuffer()
+          }
+          return await imagem
+            .webp({
+              quality: perfil?.qualidade ?? 76,
+              effort: 4,
+              smartSubsample: true,
+            })
+            .toBuffer()
+        } catch (erro) {
+          // Nunca quebrar a exibição por falha de otimização: serve o
+          // arquivo original (o navegador reduz) e avisa no terminal.
+          if (!avisouFalhaOtimizacao) {
+            avisouFalhaOtimizacao = true
+            console.warn(
+              '[imagens] otimização indisponível, servindo originais:',
+              erro instanceof Error ? erro.message : erro,
+            )
+          }
+          return readFileSync(arquivo)
+        }
+      })(),
+    )
+  }
+  return cacheOtimizacao.get(chave)
+}
+
+/** Resolve uma variante -NNNw.webp para o arquivo original dela. */
+function resolverVariante(caminhoPublico, arquivos) {
+  const casamento = caminhoPublico.match(/^(.+)-(\d+)w\.webp$/)
+  if (!casamento) return null
+  const original = `${casamento[1]}.webp`
+  const largura = Number(casamento[2])
+  const perfil = perfilImagem(original)
+  if (!perfil || !perfil.larguras.includes(largura)) return null
+  const arquivo = arquivos.get(original)
+  return arquivo ? { arquivo, original, largura } : null
 }
 
 function listarArquivos(pasta) {
@@ -58,6 +181,7 @@ function inventario(pastaFavicon = 'favicon') {
     for (const [origem, prefixo] of [
       ['assets/images/logos', 'assets/images/logos'],
       ['assets/images/defaults', 'assets/images/defaults'],
+      ['assets/images/profissional', 'assets/images/profissional'],
       ['assets/images/services', 'assets/images/services'],
       ['favicon', 'favicon'],
     ]) {
@@ -82,8 +206,10 @@ function inventario(pastaFavicon = 'favicon') {
   for (const [origem, prefixo] of [
     ['logos', 'assets/images/logos'],
     ['defaults', 'assets/images/defaults'],
+    ['profissional', 'assets/images/profissional'],
     ['services', 'assets/images/services'],
-    [pastaFavicon, 'favicon'], // Usa a pasta de favicon específica
+    ['favicon', 'favicon'], // favicon.ico e tamanhos pequenos
+    [pastaFavicon, 'favicon'], // Ícones do PWA específicos vencem
   ]) {
     for (const nome of listarArquivos(path.join(pastaGlobal, origem))) {
       arquivos.set(`${prefixo}/${nome}`, path.join(pastaGlobal, origem, nome))
@@ -138,44 +264,163 @@ export function imagensGlobais() {
     // Dev: serve /assets/images/... e /favicon/... da pasta global
     // (a query de versão ?v= é ignorada na resolução do arquivo).
     configureServer(servidor) {
-      servidor.middlewares.use((requisicao, resposta, proximo) => {
-        const caminho = decodeURIComponent((requisicao.url ?? '').split('?')[0]).replace(/^\//, '')
+      servidor.middlewares.use(async (requisicao, resposta, proximo) => {
+        let caminho
+        try {
+          caminho = decodeURIComponent((requisicao.url ?? '').split('?')[0]).replace(/^\//, '')
+        } catch {
+          return proximo()
+        }
         if (!caminho.startsWith('assets/images/') && !caminho.startsWith('favicon/')) {
           return proximo()
         }
-        
-        // Redireciona favicon/* para favicon-app ou favicon-dashboard
-        let caminhoReal = caminho
-        if (caminho.startsWith('favicon/')) {
-          const nomeArquivo = caminho.replace('favicon/', '')
-          caminhoReal = `${pastaFavicon}/${nomeArquivo}`
-        }
-        
+
         const { arquivos, usouPastaAntiga } = inventario(pastaFavicon)
         avisarTransicao(usouPastaAntiga)
-        const arquivo = arquivos.get(caminhoReal)
-        if (!arquivo) return proximo()
-        resposta.setHeader('Content-Type', TIPOS[path.extname(arquivo).toLowerCase()])
+        const variante = resolverVariante(caminho, arquivos)
+        const ehLogoAntiga = ALIASES_LOGO_ANTIGA.has(caminho)
+        // Variante da foto padrão resolve mesmo sem o arquivo
+        // definitivo: o original dela não está no inventário
+        // enquanto profissional.webp não foi adicionado.
+        const varianteProfissional = caminho.match(
+          /^(assets\/images\/(?:profissional|defaults)\/profissional)-(320|640)w\.webp$/,
+        )
+        const ehProfissionalPadrao =
+          CAMINHOS_PROFISSIONAL.has(caminho) ||
+          CAMINHOS_PROFISSIONAL.has(variante?.original) ||
+          Boolean(varianteProfissional)
+        const arquivo =
+          (ehProfissionalPadrao
+            ? (arquivos.get(PROFISSIONAL_PADRAO) ?? arquivos.get(IMAGEM_PADRAO))
+            : undefined) ??
+          variante?.arquivo ??
+          arquivos.get(caminho) ??
+          (ehLogoAntiga ? arquivos.get(LOGO_ATUAL) : undefined)
+        if (!arquivo) {
+          // 404 de verdade: devolver o HTML da SPA numa URL de imagem
+          // envenena o cache do navegador para aquela URL.
+          resposta.statusCode = 404
+          resposta.setHeader('Content-Type', 'text/plain; charset=utf-8')
+          resposta.setHeader('Cache-Control', 'no-store')
+          return resposta.end('Imagem não encontrada')
+        }
+        const conteudo = await otimizarImagem(
+          arquivo,
+          variante?.original ?? caminho,
+          variante?.largura ??
+            (varianteProfissional ? Number(varianteProfissional[2]) : undefined) ??
+            (ehLogoAntiga ? 320 : undefined),
+          ehLogoAntiga ? 'png' : undefined,
+        )
+        resposta.setHeader(
+          'Content-Type',
+          ehLogoAntiga ? TIPOS['.png'] : TIPOS[path.extname(arquivo).toLowerCase()],
+        )
+        resposta.setHeader('Content-Length', conteudo.length)
         resposta.setHeader('Cache-Control', 'no-cache')
-        resposta.end(readFileSync(arquivo))
+        resposta.end(conteudo)
       })
     },
 
     // Build: emite cada imagem no dist, no caminho público dela.
-    generateBundle() {
+    async generateBundle() {
       const { arquivos, usouPastaAntiga } = inventario(pastaFavicon)
       avisarTransicao(usouPastaAntiga)
       const totalServicos = conferirGaleria(arquivos)
+
+      const tarefas = []
       for (const [caminhoPublico, arquivo] of arquivos) {
-        this.emitFile({
-          type: 'asset',
-          fileName: caminhoPublico,
-          source: readFileSync(arquivo),
-        })
+        tarefas.push({ caminhoPublico, arquivo })
+        const perfil = perfilImagem(caminhoPublico)
+        if (perfil && caminhoPublico.endsWith('.webp')) {
+          for (const largura of perfil.larguras) {
+            tarefas.push({
+              caminhoPublico: nomeVariante(caminhoPublico, largura),
+              arquivo,
+              original: caminhoPublico,
+              largura,
+            })
+          }
+        }
       }
+
+      // Aliases da logo antiga: PNG transparente gerado da logo
+      // atual, para URL gravada antiga nunca responder 404.
+      const arquivoLogo = arquivos.get(LOGO_ATUAL)
+      if (arquivoLogo) {
+        for (const alias of ALIASES_LOGO_ANTIGA) {
+          if (!arquivos.has(alias)) {
+            tarefas.push({
+              caminhoPublico: alias,
+              arquivo: arquivoLogo,
+              original: LOGO_ATUAL,
+              largura: 320,
+              formato: 'png',
+            })
+          }
+        }
+      }
+
+      // Foto padrão do profissional: emite o caminho atual
+      // (profissional/) e o alias antigo (defaults/), com as
+      // variantes responsivas dos dois, a partir do arquivo
+      // definitivo quando ele já foi adicionado ou da imagem
+      // padrão geral enquanto isso não acontece. Assim a opção
+      // "sem imagem" e qualquer cache antigo nunca respondem 404,
+      // sem duplicar binário no repositório.
+      const arquivoProfissional =
+        arquivos.get(PROFISSIONAL_PADRAO) ?? arquivos.get(IMAGEM_PADRAO)
+      if (arquivoProfissional) {
+        for (const caminhoProfissional of CAMINHOS_PROFISSIONAL) {
+          if (!arquivos.has(caminhoProfissional)) {
+            tarefas.push({
+              caminhoPublico: caminhoProfissional,
+              arquivo: arquivoProfissional,
+              original: caminhoProfissional,
+            })
+            for (const largura of [320, 640]) {
+              tarefas.push({
+                caminhoPublico: nomeVariante(caminhoProfissional, largura),
+                arquivo: arquivoProfissional,
+                original: caminhoProfissional,
+                largura,
+              })
+            }
+          }
+        }
+      }
+
+      // Concorrência limitada para não saturar máquinas fracas no build.
+      let bytesOriginais = 0
+      let bytesEmitidos = 0
+      const fila = [...tarefas]
+      const trabalhadores = Array.from({ length: 4 }, async () => {
+        while (fila.length > 0) {
+          const tarefa = fila.shift()
+          const conteudo = await otimizarImagem(
+            tarefa.arquivo,
+            tarefa.original ?? tarefa.caminhoPublico,
+            tarefa.largura,
+            tarefa.formato,
+          )
+          if (!tarefa.largura) bytesOriginais += statSync(tarefa.arquivo).size
+          bytesEmitidos += conteudo.length
+          this.emitFile({
+            type: 'asset',
+            fileName: tarefa.caminhoPublico,
+            source: conteudo,
+          })
+        }
+      })
+      await Promise.all(trabalhadores)
+
       console.log(
         `[imagens] ${arquivos.size} imagens da pasta global emitidas ` +
-          `(${totalServicos} da galeria de serviços).`,
+          `(${totalServicos} da galeria de serviços), ` +
+          `${tarefas.length - arquivos.size} variantes responsivas geradas; ` +
+          `originais ${(bytesOriginais / 1024).toFixed(0)} kB, ` +
+          `emitido ${(bytesEmitidos / 1024).toFixed(0)} kB no dist ` +
+          `(o navegador baixa só uma variante por imagem).`,
       )
     },
   }
