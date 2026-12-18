@@ -28,8 +28,7 @@
     "criar-backup": "node scripts/criar-backup.js",
     "verificar-backup": "node scripts/verificar-backup.js",
     "restaurar-backup": "node scripts/restaurar-backup.js",
-    "sincronizar-neon": "node scripts/sincronizar-neon.js",
-    "sincronizar-estrutura-neon": "node scripts/sincronizar-estrutura-neon.js"
+    "sincronizar-neon": "node scripts/sincronizar-neon.js"
   },
   "type": "module",
   "version": "1.0.0"
