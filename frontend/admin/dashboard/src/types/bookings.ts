@@ -16,5 +16,9 @@ export interface Booking {
   endsAt?: string // ISO, fim programado do serviço (fim da API)
   price: number // em reais (a API trabalha em centavos)
   status: 'scheduled' | 'completed' | 'cancelled' | 'no_show'
+  // Quem cancelou, registrado pelo servidor; null quando o
+  // cancelamento é anterior a esse registro.
+  cancelledBy: 'profissional' | 'cliente' | null
+  cancelledByName: string | null
   notes?: string
 }
