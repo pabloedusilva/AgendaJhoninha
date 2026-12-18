@@ -267,8 +267,7 @@ export default function BookingPage() {
     } catch (erro) {
       const mensagem = erro instanceof Error ? erro.message : 'Não foi possível confirmar o agendamento.'
       if (erro instanceof ErroApi && erro.status === 409) {
-        // Alguém pegou o horário: volta para a grade atualizada e pede outro
-        setErroConfirmacao(`${mensagem} Escolha outro horário.`)
+        setErroConfirmacao(mensagem)
         dispatch({ type: 'setTime', time: '' })
         setTentativaHorarios((n) => n + 1)
         setActive(2)
