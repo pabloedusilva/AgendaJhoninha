@@ -264,7 +264,7 @@ export default function History() {
               </svg>
             </div>
           </div>
-          <p className="text-3xl font-bold text-text whitespace-nowrap">{stats.total}</p>
+          <p className="text-2xl lg:text-3xl font-bold text-text whitespace-nowrap">{stats.total}</p>
         </div>
 
         {/* Concluídos */}
@@ -277,7 +277,7 @@ export default function History() {
               </svg>
             </div>
           </div>
-          <p className="text-3xl font-bold text-text whitespace-nowrap">{stats.completed}</p>
+          <p className="text-2xl lg:text-3xl font-bold text-text whitespace-nowrap">{stats.completed}</p>
         </div>
 
         {/* Cancelados */}
@@ -290,7 +290,7 @@ export default function History() {
               </svg>
             </div>
           </div>
-          <p className="text-3xl font-bold text-text whitespace-nowrap">{stats.cancelled}</p>
+          <p className="text-2xl lg:text-3xl font-bold text-text whitespace-nowrap">{stats.cancelled}</p>
         </div>
 
         {/* Faltaram */}
@@ -303,12 +303,13 @@ export default function History() {
               </svg>
             </div>
           </div>
-          <p className="text-3xl font-bold text-text whitespace-nowrap">{stats.noShow}</p>
+          <p className="text-2xl lg:text-3xl font-bold text-text whitespace-nowrap">{stats.noShow}</p>
         </div>
 
-        {/* Receita */}
-        <div className="stat-card card-hover group">
-          <div className="flex items-start justify-between min-h-[2.5rem]">
+        {/* Receita - DESTACADO */}
+        <div className="stat-card card-hover group relative overflow-hidden bg-gradient-to-br from-gold/5 via-bg-soft to-bg-soft border-gold/30 shadow-lg shadow-gold/5 hover:shadow-gold/10 transition-all duration-300 hover:border-gold/50 col-span-2 lg:col-span-1">
+          <div className="absolute inset-0 bg-gradient-to-br from-gold/10 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500"></div>
+          <div className="relative z-10 flex items-start justify-between min-h-[2.5rem]">
             <p className="text-text-dim text-sm leading-tight">Receita</p>
             <div className="text-gold group-hover:scale-110 transition-transform flex-shrink-0">
               <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -316,7 +317,9 @@ export default function History() {
               </svg>
             </div>
           </div>
-          <p className="text-3xl font-bold text-text whitespace-nowrap">R$ {stats.totalRevenue.toFixed(2)}</p>
+          <p className="relative z-10 text-2xl lg:text-3xl font-bold text-gold whitespace-nowrap">
+            <span className="text-sm">R$</span> {stats.totalRevenue.toFixed(2)}
+          </p>
         </div>
       </div>
 

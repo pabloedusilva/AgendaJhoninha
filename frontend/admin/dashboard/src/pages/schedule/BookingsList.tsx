@@ -303,7 +303,7 @@ export default function BookingsList() {
                 </svg>
               </div>
             </div>
-            <p className="text-3xl font-bold text-text whitespace-nowrap">{bookingsStats.total}</p>
+            <p className="text-2xl lg:text-3xl font-bold text-text whitespace-nowrap">{bookingsStats.total}</p>
           </div>
           
           {/* Agendados */}
@@ -316,7 +316,7 @@ export default function BookingsList() {
                 </svg>
               </div>
             </div>
-            <p className="text-3xl font-bold text-text whitespace-nowrap">{bookingsStats.scheduled}</p>
+            <p className="text-2xl lg:text-3xl font-bold text-text whitespace-nowrap">{bookingsStats.scheduled}</p>
           </div>
           
           {/* Concluídos */}
@@ -329,7 +329,7 @@ export default function BookingsList() {
                 </svg>
               </div>
             </div>
-            <p className="text-3xl font-bold text-text whitespace-nowrap">{bookingsStats.completed}</p>
+            <p className="text-2xl lg:text-3xl font-bold text-text whitespace-nowrap">{bookingsStats.completed}</p>
           </div>
           
           {/* Cancelados */}
@@ -342,7 +342,7 @@ export default function BookingsList() {
                 </svg>
               </div>
             </div>
-            <p className="text-3xl font-bold text-text whitespace-nowrap">{bookingsStats.cancelled + bookingsStats.no_show}</p>
+            <p className="text-2xl lg:text-3xl font-bold text-text whitespace-nowrap">{bookingsStats.cancelled + bookingsStats.no_show}</p>
           </div>
         </div>
       )}
