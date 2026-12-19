@@ -25,20 +25,20 @@ export default function ServiceCard({ service, onEdit, onDelete }: ServiceCardPr
         width={1000}
         height={500}
       />
-      <div className="flex items-center justify-between gap-2 mb-2">
-        <h3 className="text-xl font-semibold text-text">{service.name}</h3>
+      <div className="flex items-center justify-between gap-2 mb-2 min-w-0">
+        <h3 className="text-xl font-semibold text-text break-words flex-1 min-w-0">{service.name}</h3>
         {!service.active && (
-          <span className="px-2.5 py-1 rounded-full text-xs font-medium border bg-red-400/15 border-red-400/30 text-red-400">
+          <span className="px-2.5 py-1 rounded-full text-xs font-medium border bg-red-400/15 border-red-400/30 text-red-400 shrink-0 whitespace-nowrap">
             Inativo
           </span>
         )}
       </div>
       {service.description && (
-        <p className="text-sm text-text-dim mb-2">{service.description}</p>
+        <p className="text-sm text-text-dim mb-2 line-clamp-2 break-words">{service.description}</p>
       )}
-      <div className="flex items-center justify-between mb-4">
-        <span className="text-2xl font-bold text-gold">{formatCurrency(service.price)}</span>
-        <span className="text-sm text-text-dim">{service.duration} min</span>
+      <div className="flex items-center justify-between mb-4 gap-2">
+        <span className="text-2xl font-bold text-gold shrink-0">{formatCurrency(service.price)}</span>
+        <span className="text-sm text-text-dim shrink-0">{service.duration} min</span>
       </div>
       <div className="flex gap-2 pt-4 border-t border-border">
         <button
