@@ -43,8 +43,13 @@ export async function criarNotificacaoAdmin(
   return notificacao
 }
 
-/** Push equivalente à notificação do modal, sem bloquear quem chama. */
 export function dispararPushDaNotificacao(notificacao) {
+  console.log('[Notificações] Disparando push para notificação:', {
+    id: notificacao.id,
+    tipo: notificacao.tipo,
+    titulo: notificacao.titulo,
+    agendamentoId: notificacao.agendamentoId
+  })
   return notificarPushAdmin({
     id: notificacao.id,
     titulo: notificacao.titulo,
