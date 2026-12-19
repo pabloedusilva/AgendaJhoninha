@@ -32,7 +32,7 @@ export default function BookingCard({ booking, onCancel }: BookingCardProps) {
   const textoCancelamento = booking.status !== 'cancelado'
     ? null
     : booking.canceladoPor === 'profissional'
-      ? 'Cancelado pelo profissional. Para saber mais, entre em contato.'
+      ? 'Cancelado pelo profissional.'
       : booking.canceladoPor === 'cliente'
         ? `Cancelado por ${booking.canceladoPorNome?.trim() || booking.clienteNome}.`
         : null
@@ -70,9 +70,16 @@ export default function BookingCard({ booking, onCancel }: BookingCardProps) {
         </div>
 
         {textoCancelamento && (
-          <p className="pt-2 border-t border-border text-xs text-text/60">
-            {textoCancelamento}
-          </p>
+          <div className="pt-2 border-t border-border flex items-center gap-2">
+            {booking.canceladoPor === 'profissional' && (
+              <svg className="w-4 h-4 text-red-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+            )}
+            <p className="text-xs text-red-400 font-medium">
+              {textoCancelamento}
+            </p>
+          </div>
         )}
 
         {podeCancelar && onCancel && (
