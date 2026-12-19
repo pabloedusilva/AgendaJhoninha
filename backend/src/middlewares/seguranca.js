@@ -189,6 +189,23 @@ export const limiteUploadFoto = rateLimit({
   },
 })
 
+// Telefone identifica o cliente nas rotas públicas de listar e
+// cancelar. Limite por IP + impressão do número freia enumeração
+// sem guardar telefone em memória de rate limit nem em log.
+export const limiteTelefoneCliente = rateLimit({
+  windowMs: 60_000,
+  limit: 30,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  keyGenerator: (requisicao) => {
+    const bruto = requisicao.query?.telefone ?? requisicao.body?.telefone ?? ''
+    const digitos = String(bruto).replace(/\D/g, '').slice(0, 15)
+    const impressao = createHash('sha256').update(digitos).digest('hex').slice(0, 16)
+    return `telefone-cliente:${requisicao.ip}:${impressao}`
+  },
+  message: respostaLimite,
+})
+
 export const limiteAgendamento = rateLimit({
   windowMs: 60 * 60_000,
   limit: 20,

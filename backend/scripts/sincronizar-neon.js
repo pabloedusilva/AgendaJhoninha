@@ -146,7 +146,9 @@ async function sincronizarNeon() {
  'agendamentos', // FK: barbeiro_id, cliente_id, servico_id
  'notificacoes', // FK: agendamento_id -> agendamentos
  'inscricoes_push', // FK: administrador_id, cliente_id
- 'sessoes_refresh', // FK: administrador_id -> administradores
+ 'familias_sessao', // FK: administrador_id -> administradores
+ 'sessoes_refresh', // FK: administrador_id/familia_id
+ 'fotos_barbeiros', // FK: barbeiro_id -> barbeiros
  ]
  
  // Sincronizar apenas tabelas que existem em ambos os bancos
@@ -154,6 +156,7 @@ async function sincronizarNeon() {
  tabelasSupabaseList.includes(t) && tabelasNeonList.includes(t)
  )
  
+ const falhas = []
  for (const tabela of tabelasParaSincronizar) {
  try {
  // Verificar se tabela existe no Neon
@@ -288,10 +291,12 @@ async function sincronizarNeon() {
  }
  }
  } catch (err) {
+ falhas.push(tabela)
  log(` ${tabela}: erro ao sincronizar - ${err.message}`)
  }
  }
  
+ if (falhas.length > 0) throw new Error(`Sincronização incompleta nas tabelas: ${falhas.join(', ')}`)
  // 5. Resumo
  log('5/5 - Sincronização concluída!')
  log('')

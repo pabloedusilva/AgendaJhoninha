@@ -20,7 +20,6 @@
  * Render e continua funcionando igual).
  */
 import { consultar } from '../database/conexao.js'
-import { criarCache } from '../utilitarios/cache.js'
 import { assincrono } from '../middlewares/erros.js'
 import { limiteSaude } from '../middlewares/seguranca.js'
 
@@ -32,9 +31,31 @@ export const CAMINHOS_SAUDE = ['/health', '/api/health', '/api/saude']
  * de um PostgreSQL real.
  */
 export function registrarRotasSaude(app, consultarBanco = () => consultar('SELECT 1')) {
-  const cacheSaude = criarCache()
+  // Sucesso e falha ficam 5s em cache, com uma consulta só para
+  // chamadas simultâneas: banco fora do ar não vira enxurrada de
+  // SELECT 1 do polling dos frontends e do health check.
+  let resultadoEmCache = null
+  let consultaEmAndamento = null
+  async function conferirBanco() {
+    if (resultadoEmCache && resultadoEmCache.expiraEm > Date.now()) {
+      if (resultadoEmCache.erro) throw resultadoEmCache.erro
+      return
+    }
+    consultaEmAndamento ??= (async () => {
+      try {
+        await consultarBanco()
+        resultadoEmCache = { erro: null, expiraEm: Date.now() + 5_000 }
+      } catch (erro) {
+        resultadoEmCache = { erro, expiraEm: Date.now() + 5_000 }
+        throw erro
+      } finally {
+        consultaEmAndamento = null
+      }
+    })()
+    return consultaEmAndamento
+  }
   const responderSaude = assincrono(async (_requisicao, resposta) => {
-    await cacheSaude.obter('saude', 5_000, consultarBanco)
+    await conferirBanco()
     resposta.set('Cache-Control', 'no-store')
     resposta.json({ status: 'ok' })
   })

@@ -7,9 +7,9 @@ import { networkInterfaces } from 'node:os'
 import { criarApp } from './app.js'
 import { ambiente } from './config/ambiente.js'
 import { pool } from './database/conexao.js'
-import { verificarEsquemaAutenticacao } from './modulos/autenticacao/autenticacao.servico.js'
+import { verificarEsquemaDeploy } from './database/esquema.js'
 
-// A migration de segurança de sessões (004/006) é obrigatória:
+// As migrations atuais (sessões, foto, cancelamento e RLS) são obrigatórias:
 // sem ela o servidor NÃO sobe, em vez de autenticar no esquema
 // antigo. Banco momentaneamente fora do ar é diferente: sobe, a
 // tela de carregamento aguarda e a autenticação responde 503
@@ -18,11 +18,11 @@ import { verificarEsquemaAutenticacao } from './modulos/autenticacao/autenticaca
 // esquema feita na subida: nenhuma consulta extra só para exibir.
 let bancoConectado = false
 try {
-  const esquemaOk = await verificarEsquemaAutenticacao()
+  const esquemaOk = await verificarEsquemaDeploy()
   bancoConectado = true
   if (!esquemaOk) {
     console.error(
-      '[autenticacao] Migration de segurança de sessões pendente (004/006). ' +
+      '[banco] Migration pendente para esta versão da API. ' +
         'Rode "npm run migrar" no backend antes de subir a API.',
     )
     await pool.end()
@@ -31,7 +31,7 @@ try {
 } catch (erro) {
   // Sem detalhe interno no log: só o estado, nunca host ou credencial.
   console.warn(
-    '[autenticacao] Não foi possível conferir o esquema de sessões na subida. ' +
+    '[banco] Não foi possível conferir o esquema na subida. ' +
       'A API sobe e a autenticação falha fechada até o banco responder.',
   )
 }
@@ -52,9 +52,9 @@ function enderecosRedeLocal() {
 
 const servidor = criarApp().listen(
   ambiente.PORT,
-  // Escuta na rede local somente em development; em produção
-  // vale o padrão da plataforma (Render), sem exposição extra.
-  ambiente.NODE_ENV === 'development' ? '0.0.0.0' : undefined,
+  // Bind explícito: o proxy do Render precisa alcançar o processo
+  // na porta injetada. A linha Rede continua só em development.
+  '0.0.0.0',
   () => {
     // Exibição de inicialização organizada: só informações públicas
     // vindas do .env, nunca segredo ou string de conexão do banco.
@@ -86,18 +86,6 @@ const servidor = criarApp().listen(
         `╚${'═'.repeat(largura)}╝`,
       ].join('\n'),
     )
-    // Aviso de configuração que quebra a sessão persistente: em
-    // produção, CORS_ORIGENS precisa conter as URLs reais do app e
-    // do admin; só localhost significa variável não preenchida.
-    if (
-      ambiente.producao &&
-      ambiente.CORS_ORIGENS.every((origem) => origem.includes('localhost'))
-    ) {
-      console.warn(
-        '[config] CORS_ORIGENS só tem localhost em produção: o painel não vai manter a sessão. ' +
-          'Preencha com as URLs do app e do admin separadas por vírgula, sem barra no final.',
-      )
-    }
   },
 )
 

@@ -158,15 +158,22 @@ export const esquemaStatus = z.object({
 })
 
 // --- Notificações push --------------------------------------------------
-// Endpoint do serviço de push: sempre HTTPS, sem credenciais na URL e
-// com tamanho limitado. As chaves são base64url geradas pelo navegador.
+// Endpoint do serviço de push: HTTPS, sem credenciais e somente
+// nos serviços conhecidos dos navegadores. Aceitar qualquer host
+// transformaria a API em cliente POST arbitrário (SSRF) com VAPID.
+const HOSTS_PUSH_PERMITIDOS = [
+  'fcm.googleapis.com',
+  'updates.push.services.mozilla.com',
+  'web.push.apple.com',
+]
+const SUFIXOS_PUSH_PERMITIDOS = ['.notify.windows.com', '.push.microsoft.com']
 const endpointPush = z
   .string()
   .max(2048, 'Inscrição de notificação inválida.')
   .refine((valor) => {
     try {
       const url = new URL(valor)
-      return url.protocol === 'https:' && !url.username && !url.password
+      return url.protocol === 'https:' && !url.username && !url.password && (HOSTS_PUSH_PERMITIDOS.includes(url.hostname) || SUFIXOS_PUSH_PERMITIDOS.some((sufixo) => url.hostname.endsWith(sufixo)))
     } catch {
       return false
     }
