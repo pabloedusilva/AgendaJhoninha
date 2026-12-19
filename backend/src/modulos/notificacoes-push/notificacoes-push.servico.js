@@ -426,8 +426,12 @@ function enfileirar(tarefa) {
  */
 export function notificarPushAdmin({ id, titulo, mensagem, agendamentoId }) {
  try {
- if (!garantirVapid()) return { enfileiradas: 0, configurado: false }
+ if (!garantirVapid()) {
+ console.log('[Push Admin] VAPID não configurado')
+ return { enfileiradas: 0, configurado: false }
+ }
  if (!registrarEventoSeNovo(`notificacao-admin:${id}`)) {
+ console.log('[Push Admin] Evento duplicado, ignorando:', id)
  return { enfileiradas: 0, configurado: true }
  }
  const notificacao = {
@@ -443,15 +447,20 @@ export function notificarPushAdmin({ id, titulo, mensagem, agendamentoId }) {
  urgencia: 'high',
  ttlSegundos: 24 * 60 * 60,
  }
+ console.log('[Push Admin] Enfileirando notificação:', { id, titulo, agendamentoId })
  enfileirar(async () => {
  const inscricoes = await buscarInscricoes(notificacao, {})
+ console.log('[Push Admin] Inscrições encontradas:', inscricoes.length)
  if (inscricoes.length > 0) {
- await enviarParaInscricoes(inscricoes, notificacao)
+ const resultados = await enviarParaInscricoes(inscricoes, notificacao)
+ console.log('[Push Admin] Resultados do envio:', resultados.filter(r => r.entregue).length, 'entregues de', resultados.length)
+ } else {
+ console.log('[Push Admin] Nenhuma inscrição ativa encontrada')
  }
  })
  return { enfileiradas: 1, configurado: true }
  } catch (erro) {
- console.error('Falha ao enfileirar push do administrador:', erro?.message)
+ console.error('[Push Admin] Falha ao enfileirar push:', erro?.message)
  return { enfileiradas: 0, configurado: pushConfigurado() }
  }
 }
