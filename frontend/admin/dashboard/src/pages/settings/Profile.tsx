@@ -10,6 +10,13 @@ import {
  obterPerfil,
 } from '../../lib/api'
 import { LOGO } from '@imagens/catalogo'
+import { 
+  ativarPush, 
+  desativarPush, 
+  estadoPush,
+  invalidarCacheEstado,
+  type EstadoPush 
+} from '../../lib/notificacoesPush'
 
 interface BarbershopProfile {
  nome: string
@@ -216,84 +223,23 @@ export default function Profile() {
  const [showClearCacheModal, setShowClearCacheModal] = useState(false)
  const [showCacheSuccessModal, setShowCacheSuccessModal] = useState(false)
  const [copied, setCopied] = useState(false)
- const [notificationsEnabled, setNotificationsEnabled] = useState(() => {
- // Verifica tanto localStorage quanto permissão do navegador
- const stored = localStorage.getItem('notifications_enabled') === 'true'
- const browserPermission = 'Notification' in window ? Notification.permission === 'granted' : false
- return stored && browserPermission
- })
+ const [pushState, setPushState] = useState<EstadoPush>('desativado')
  const [isTogglingNotifications, setIsTogglingNotifications] = useState(false)
 
  useEffect(() => {
  document.title = 'AgendaJhoninha - Dashboard';
  loadProfile()
  calculateCacheSize()
- checkNotificationPermission()
-
- // Monitora mudanças de permissão quando usuário retorna à aba
- const handleVisibilityChange = () => {
- if (document.visibilityState === 'visible') {
- checkNotificationPermission()
- }
- }
-
- document.addEventListener('visibilitychange', handleVisibilityChange)
-
- // Monitora mudanças de permissão em tempo real (se disponível)
- if ('permissions' in navigator && 'Notification' in window) {
- navigator.permissions.query({ name: 'notifications' as PermissionName }).then((permissionStatus) => {
- // Sincroniza estado inicial
- syncNotificationState(permissionStatus.state)
- 
- // Adiciona listener para mudanças
- permissionStatus.addEventListener('change', () => {
- syncNotificationState(permissionStatus.state)
- })
- }).catch((err) => {
- console.warn('[Notifications] Permissions API não disponível:', err)
- })
- }
-
- return () => {
- document.removeEventListener('visibilitychange', handleVisibilityChange)
- }
+ checkPushState()
  }, [])
-
- // Sincroniza estado com permissão real do navegador
- const syncNotificationState = (permissionState: PermissionState | string) => {
- const storedPreference = localStorage.getItem('notifications_enabled') === 'true'
  
- if (permissionState === 'granted' && storedPreference) {
- // Permissão concedida e usuário quer receber
- setNotificationsEnabled(true)
- } else if (permissionState === 'denied' || permissionState === 'prompt') {
- // Permissão negada ou ainda não solicitada
- setNotificationsEnabled(false)
- if (storedPreference) {
- // Atualiza localStorage se estava ativado mas permissão foi removida
- localStorage.setItem('notifications_enabled', 'false')
- }
- }
- }
-
- // Verifica permissão de notificação ao carregar
- const checkNotificationPermission = () => {
- if ('Notification' in window) {
- const permission = Notification.permission
- const storedPreference = localStorage.getItem('notifications_enabled') === 'true'
- 
- if (permission === 'granted' && storedPreference) {
- // Permissão concedida e preferência salva
- setNotificationsEnabled(true)
- } else if (permission === 'denied' || permission === 'default') {
- // Permissão negada ou não solicitada
- setNotificationsEnabled(false)
- // Limpa localStorage se permissão foi revogada
- if (storedPreference && permission === 'denied') {
- localStorage.setItem('notifications_enabled', 'false')
- }
- }
- }
+ const checkPushState = async () => {
+   try {
+     const estado = await estadoPush()
+     setPushState(estado)
+   } catch {
+     setPushState('nao_suportado')
+   }
  }
 
  const loadProfile = async () => {
@@ -331,53 +277,43 @@ export default function Profile() {
  const toggleNotifications = async () => {
  if (isTogglingNotifications) return
  
- // Verifica se o navegador suporta notificações
- if (!('Notification' in window)) {
- alert('Seu navegador não suporta notificações push.')
- return
- }
- 
  setIsTogglingNotifications(true)
  
  try {
- const newState = !notificationsEnabled
+ const isActivated = pushState === 'ativado'
  
- if (newState) {
- // ATIVANDO notificações - solicita permissão
- const permission = await Notification.requestPermission()
- 
- if (permission === 'granted') {
- // Permissão concedida
- setNotificationsEnabled(true)
- localStorage.setItem('notifications_enabled', 'true')
-
- // Mostra notificação de teste
- new Notification('Notificações Ativadas! ', {
- body: 'Você receberá alertas sobre agendamentos e atualizações importantes.',
- icon: LOGO,
- badge: LOGO,
- tag: 'notifications-enabled',
- requireInteraction: false
- })
- } else if (permission === 'denied') {
- // Permissão negada permanentemente
- setNotificationsEnabled(false)
- localStorage.setItem('notifications_enabled', 'false')
- alert('Você bloqueou as notificações. Para ativar, vá nas configurações do navegador e permita notificações para este site.')
+ if (isActivated) {
+ const novoEstado = await desativarPush()
+ setPushState(novoEstado)
+ invalidarCacheEstado()
+ showSuccess('Notificações desativadas', 'Você não receberá mais alertas de push.')
  } else {
- // Permissão não foi decidida (dismissed)
- setNotificationsEnabled(false)
- localStorage.setItem('notifications_enabled', 'false')
+ if (pushState === 'nao_suportado') {
+ showError('Não suportado', 'Seu navegador não suporta notificações push.')
+ return
  }
+ 
+ if (pushState === 'nao_configurado') {
+ showError('Não configurado', 'As notificações push não estão configuradas no servidor.')
+ return
+ }
+ 
+ const novoEstado = await ativarPush()
+ setPushState(novoEstado)
+ invalidarCacheEstado()
+ 
+ if (novoEstado === 'ativado') {
+ showSuccess('Notificações ativadas! ', 'Você receberá alertas sobre agendamentos e atualizações.')
+ } else if (novoEstado === 'negado') {
+ showError('Permissão negada', 'Você bloqueou as notificações. Vá nas configurações do navegador para permitir notificações.')
  } else {
- // DESATIVANDO notificações
- setNotificationsEnabled(false)
- localStorage.setItem('notifications_enabled', 'false')
+ showError('Erro ao ativar', 'Não foi possível ativar as notificações. Tente novamente.')
+ }
  }
  } catch (error) {
- setNotificationsEnabled(false)
- localStorage.setItem('notifications_enabled', 'false')
- alert('Erro ao configurar notificações. Tente novamente.')
+ console.error('[Push] Erro ao alternar notificações:', error)
+ showError('Erro', 'Não foi possível alterar as notificações. Tente novamente.')
+ await checkPushState()
  } finally {
  setIsTogglingNotifications(false)
  }
@@ -635,11 +571,11 @@ export default function Profile() {
  {/* Push Notifications Section */}
  <div className="animate-fade-in-delayed">
  <h2 className="text-2xl font-bold text-text mb-4">Notificações</h2>
- <div className={`card transition-all duration-300 ${!notificationsEnabled ? 'opacity-40 grayscale' : ''}`}>
+ <div className={`card transition-all duration-300 ${pushState !== 'ativado' ? 'opacity-40 grayscale' : ''}`}>
  <div className="flex items-center justify-between gap-4">
  <div className="flex items-center gap-3 flex-1 min-w-0">
  <div className="w-10 h-10 rounded-xl bg-gold/10 flex items-center justify-center shrink-0">
- {notificationsEnabled ? (
+ {pushState === 'ativado' ? (
  <Bell className="w-5 h-5 text-gold" />
  ) : (
  <BellOff className="w-5 h-5 text-text-dim" />
@@ -648,26 +584,30 @@ export default function Profile() {
  <div className="min-w-0">
  <h3 className="text-base font-semibold text-text">Notificações Push</h3>
  <p className="text-xs text-text-dim mt-0.5">
- Receba alertas sobre agendamentos e atualizações
+ {pushState === 'ativado' && 'Recebendo alertas sobre agendamentos'}
+ {pushState === 'desativado' && 'Receba alertas sobre agendamentos'}
+ {pushState === 'negado' && 'Permissão negada pelo navegador'}
+ {pushState === 'nao_configurado' && 'Não configurado no servidor'}
+ {pushState === 'nao_suportado' && 'Navegador não suporta push'}
  </p>
  </div>
  </div>
  <button
  onClick={toggleNotifications}
- disabled={isTogglingNotifications}
+ disabled={isTogglingNotifications || pushState === 'nao_suportado' || pushState === 'nao_configurado'}
  className={`relative w-12 h-6 rounded-full transition-all duration-300 ${
- notificationsEnabled 
+ pushState === 'ativado' 
  ? 'bg-gold' 
  : 'bg-surface border border-border'
- } ${isTogglingNotifications ? 'opacity-50 cursor-not-allowed' : ''}`}
+ } ${(isTogglingNotifications || pushState === 'nao_suportado' || pushState === 'nao_configurado') ? 'opacity-50 cursor-not-allowed' : ''}`}
  role="switch"
- aria-checked={notificationsEnabled}
+ aria-checked={pushState === 'ativado'}
  aria-label="Alternar notificações"
- title={notificationsEnabled ? 'Desativar notificações' : 'Ativar notificações'}
+ title={pushState === 'ativado' ? 'Desativar notificações' : 'Ativar notificações'}
  >
  <div
  className={`absolute top-0.5 w-5 h-5 bg-white rounded-full shadow-md transition-all duration-300 ${
- notificationsEnabled ? 'left-[26px]' : 'left-0.5'
+ pushState === 'ativado' ? 'left-[26px]' : 'left-0.5'
  }`}
  >
  {isTogglingNotifications && (
