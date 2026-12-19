@@ -41,6 +41,7 @@ export default function BookingPage() {
   const [tentativaCatalogo, setTentativaCatalogo] = useState(0)
   // Grade de horários do dia escolhido, vinda da API
   const [horarios, setHorarios] = useState<HorarioDisponibilidade[]>([])
+  const [motivoBloqueio, setMotivoBloqueio] = useState<string | null>(null)
   const [carregandoHorarios, setCarregandoHorarios] = useState(false)
   const [erroHorarios, setErroHorarios] = useState<string | null>(null)
   const [tentativaHorarios, setTentativaHorarios] = useState(0)
@@ -184,6 +185,7 @@ export default function BookingPage() {
   useEffect(() => {
     if (!state.professional || !state.serviceId || !state.date) {
       setHorarios([])
+      setMotivoBloqueio(null)
       setErroHorarios(null)
       return
     }
@@ -192,7 +194,10 @@ export default function BookingPage() {
     setErroHorarios(null)
     buscarDisponibilidade(state.professional.id, state.serviceId, state.date)
       .then((disponibilidade) => {
-        if (ativo) setHorarios(disponibilidade.horarios)
+        if (ativo) {
+          setHorarios(disponibilidade.horarios)
+          setMotivoBloqueio(disponibilidade.motivo || null)
+        }
       })
       .catch((erro: Error) => {
         if (ativo) setErroHorarios(erro.message)
@@ -567,7 +572,12 @@ export default function BookingPage() {
                     }
 
                     if (!horarios.length) {
-                      return <div className="text-text/70 text-sm">Sem horários disponíveis neste dia.</div>
+                      return (
+                        <div className="text-text/70 text-sm">
+                          Sem disponibilidade de horário
+                          {motivoBloqueio && <span className="text-gold/60"> ({motivoBloqueio})</span>}
+                        </div>
+                      )
                     }
 
                     const algumDisponivel = horarios.some((h) => h.disponivel)

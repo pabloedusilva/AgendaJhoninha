@@ -70,6 +70,7 @@ export interface Disponibilidade {
   data: string // AAAA-MM-DD
   duracaoMinutos: number
   horarios: HorarioDisponibilidade[]
+  motivo?: string | null
 }
 
 export type StatusAgendamento = 'confirmado' | 'concluido' | 'cancelado' | 'faltou'
