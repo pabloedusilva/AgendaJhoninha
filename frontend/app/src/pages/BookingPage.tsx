@@ -355,10 +355,9 @@ export default function BookingPage() {
                 {services.map((svc) => (
                   <button
                     key={svc.id}
-                    className={`card p-3 text-left transition border hover:-translate-y-0.5 hover:shadow-brand ${state.serviceId === svc.id ? 'border-gold ring-2 ring-gold/30' : 'border-border'}`}
+                    className={`card p-3 text-left transition border hover:-translate-y-0.5 hover:shadow-brand min-w-0 ${state.serviceId === svc.id ? 'border-gold ring-2 ring-gold/30' : 'border-border'}`}
                     onClick={() => {
                       dispatch({ type: 'setService', serviceId: svc.id })
-                      // após selecionar o serviço, rolar o MODAL inteiro até o final
                       requestAnimationFrame(() => {
                         const modalEl = document.getElementById('booking-modal-scroll')
                         if (modalEl) {
@@ -380,13 +379,13 @@ export default function BookingPage() {
                       width={1000}
                       height={500}
                     />
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <div className="font-semibold">{svc.nome}</div>
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <div className="flex-1 min-w-0">
+                        <div className="font-semibold break-words">{svc.nome}</div>
                         <div className="text-xs text-text/70">Duração: {svc.duracaoMinutos}min</div>
-                        {svc.descricao && <div className="text-xs text-text/70">{svc.descricao}</div>}
+                        {svc.descricao && <div className="text-xs text-text/70 line-clamp-2 break-words">{svc.descricao}</div>}
                       </div>
-                      <div className="px-2 py-1 rounded-lg bg-gold/15 text-gold border border-gold text-sm font-semibold">
+                      <div className="px-2 py-1 rounded-lg bg-gold/15 text-gold border border-gold text-sm font-semibold shrink-0 whitespace-nowrap">
                         {svc.preco.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
                       </div>
                     </div>
