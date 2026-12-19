@@ -64,23 +64,84 @@ function paraInscricaoApi(inscricao: PushSubscription): InscricaoPush {
   }
 }
 
+let registroPromise: Promise<ServiceWorkerRegistration> | null = null
+
+function registrarServiceWorker(): Promise<ServiceWorkerRegistration> {
+  if (!registroPromise) {
+    registroPromise = navigator.serviceWorker.register('/sw.js')
+  }
+  return registroPromise
+}
+
 async function inscricaoAtual(): Promise<PushSubscription | null> {
   if (!pushSuportado()) return null
-  const registro = await navigator.serviceWorker.ready
+  const registro = await registrarServiceWorker()
   return registro.pushManager.getSubscription()
 }
 
 /** Estado atual sem pedir permissão nem alterar nada. */
+let cacheEstado: { estado: EstadoPush; timestamp: number } | null = null
+const CACHE_DURACAO_MS = 3000
+let requisicaoEmAndamento: Promise<EstadoPush> | null = null
+
 export async function estadoPush(): Promise<EstadoPush> {
-  if (!pushSuportado()) return 'nao_suportado'
-  if (Notification.permission === 'denied') return 'negado'
-  const inscricao = await inscricaoAtual().catch(() => null)
-  if (!inscricao || Notification.permission !== 'granted') return 'desativado'
-  const { inscrito, configurado } = await consultarInscricaoPush(inscricao.endpoint).catch(
-    () => ({ inscrito: false, configurado: true }),
-  )
-  if (!configurado) return 'nao_configurado'
-  return inscrito ? 'ativado' : 'desativado'
+  if (
+    cacheEstado &&
+    Date.now() - cacheEstado.timestamp < CACHE_DURACAO_MS
+  ) {
+    return cacheEstado.estado
+  }
+
+  if (requisicaoEmAndamento) {
+    return requisicaoEmAndamento
+  }
+
+  requisicaoEmAndamento = (async () => {
+    try {
+      if (!pushSuportado()) {
+        const estado: EstadoPush = 'nao_suportado'
+        cacheEstado = { estado, timestamp: Date.now() }
+        return estado
+      }
+
+      if (Notification.permission === 'denied') {
+        const estado: EstadoPush = 'negado'
+        cacheEstado = { estado, timestamp: Date.now() }
+        return estado
+      }
+
+      const inscricao = await inscricaoAtual().catch(() => null)
+
+      if (!inscricao || Notification.permission !== 'granted') {
+        const estado: EstadoPush = 'desativado'
+        cacheEstado = { estado, timestamp: Date.now() }
+        return estado
+      }
+
+      const { inscrito, configurado } = await consultarInscricaoPush(inscricao.endpoint).catch(
+        () => ({ inscrito: false, configurado: true }),
+      )
+
+      if (!configurado) {
+        const estado: EstadoPush = 'nao_configurado'
+        cacheEstado = { estado, timestamp: Date.now() }
+        return estado
+      }
+
+      const estado: EstadoPush = inscrito ? 'ativado' : 'desativado'
+      cacheEstado = { estado, timestamp: Date.now() }
+      return estado
+    } finally {
+      requisicaoEmAndamento = null
+    }
+  })()
+
+  return requisicaoEmAndamento
+}
+
+export function invalidarCacheEstado(): void {
+  cacheEstado = null
+  requisicaoEmAndamento = null
 }
 
 /** Ativa as notificações neste aparelho (ação do usuário). */
@@ -96,7 +157,8 @@ export async function ativarPush(): Promise<EstadoPush> {
     return permissao === 'denied' ? 'negado' : 'desativado'
   }
 
-  const registro = await navigator.serviceWorker.ready
+  const registro = await registrarServiceWorker()
+  await registro.update()
   let inscricao = await registro.pushManager.getSubscription()
   if (!inscricao) {
     inscricao = await registro.pushManager.subscribe({
@@ -124,11 +186,21 @@ export async function desativarPush(): Promise<EstadoPush> {
  * Ressincroniza a inscrição de quem já ativou (após login ou rotação
  * da inscrição). Nunca pede permissão sozinho.
  */
+let ultimaSincronizacao = 0
+const THROTTLE_SINCRONIZACAO_MS = 3000
+
 export async function sincronizarPush(): Promise<void> {
+  const agora = Date.now()
+  if (agora - ultimaSincronizacao < THROTTLE_SINCRONIZACAO_MS) {
+    return
+  }
+  
   if (!pushSuportado() || Notification.permission !== 'granted') return
   if (localStorage.getItem(CHAVE_PREFERENCIA) !== 'enabled') return
   const inscricao = await inscricaoAtual().catch(() => null)
   if (!inscricao) return
+  
+  ultimaSincronizacao = agora
   await registrarInscricaoPush(paraInscricaoApi(inscricao)).catch(() => {})
 }
 

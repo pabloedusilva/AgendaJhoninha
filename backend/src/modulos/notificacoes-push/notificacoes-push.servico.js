@@ -104,22 +104,22 @@ async function enviarNotificacaoBoasVindas(dono, inscricao) {
 
  const mensagem = dono.tipo === 'cliente'
  ? {
- titulo: ' Notificações Ativadas!',
- corpo: 'Você receberá atualizações sobre seus agendamentos na Jhoninha do Corte.',
- icone: '/assets/images/logos/logo.webp',
+ title: ' Notificações Ativadas!',
+ body: 'Você receberá atualizações sobre seus agendamentos na Jhoninha do Corte.',
+ icon: '/assets/images/logos/logo.webp',
  badge: '/assets/images/logos/logo.webp',
  }
  : {
- titulo: ' Notificações Ativadas!',
- corpo: 'Você receberá alertas sobre novos agendamentos e cancelamentos.',
- icone: '/assets/images/logos/logo.webp',
+ title: ' Notificações Ativadas!',
+ body: 'Você receberá alertas sobre novos agendamentos e cancelamentos.',
+ icon: '/assets/images/logos/logo.webp',
  badge: '/assets/images/logos/logo.webp',
  }
 
  const payload = JSON.stringify({
- title: mensagem.titulo,
- body: mensagem.corpo,
- icon: mensagem.icone,
+ title: mensagem.title,
+ body: mensagem.body,
+ icon: mensagem.icon,
  badge: mensagem.badge,
  tag: 'boas-vindas',
  requireInteraction: false,
@@ -438,7 +438,6 @@ export function notificarPushAdmin({ id, titulo, mensagem, agendamentoId }) {
  icone: '/assets/images/logos/logo.webp',
  badge: '/assets/images/logos/logo.webp',
  tag: `agenda-jhoninha:notificacao:${id}`,
- // Destino interno fixo, nunca URL vinda do cliente.
  url: agendamentoId ? `/#/agendamentos/${agendamentoId}` : '/#/',
  agendamentoId: agendamentoId ?? id,
  urgencia: 'high',
