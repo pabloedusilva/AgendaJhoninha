@@ -92,6 +92,20 @@ export const setupDeviceClasses = () => {
  * Inicializa todas as configurações PWA essenciais
  */
 export const initPWA = () => {
+  // Registro no código empacotado, sem script inline no HTML:
+  // permite CSP estrita (script-src 'self') no serviço estático.
+  if ('serviceWorker' in navigator) {
+    const registrar = () => {
+      navigator.serviceWorker
+        .register('/sw.js')
+        .then((registro) => {
+          window.setInterval(() => registro.update(), 60_000)
+        })
+        .catch(() => {})
+    }
+    if (document.readyState === 'complete') registrar()
+    else window.addEventListener('load', registrar, { once: true })
+  }
   setupDeviceClasses()
   setupDynamicViewport()
   preventMobileBehaviors()

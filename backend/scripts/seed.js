@@ -9,6 +9,7 @@
  * - os serviços reais que já estavam no frontend.
  *
  * Uso: ADMIN_USUARIO=... ADMIN_SENHA=... npm run seed
+ * ADMIN_NOME é opcional; sem ele, o nome inicial é o usuário.
  */
 import bcrypt from 'bcryptjs'
 import { pool, comTransacao } from '../src/database/conexao.js'
@@ -25,6 +26,7 @@ const SERVICOS = [
 async function seed() {
   const usuario = process.env.ADMIN_USUARIO
   const senha = process.env.ADMIN_SENHA
+  const nome = process.env.ADMIN_NOME?.trim() || usuario
   if (!usuario || !senha) {
     throw new Error('Defina ADMIN_USUARIO e ADMIN_SENHA no ambiente para rodar o seed.')
   }
@@ -32,10 +34,10 @@ async function seed() {
 
   await comTransacao(async (cliente) => {
     await cliente.query(
-      `INSERT INTO administradores (usuario, senha_hash)
-       VALUES ($1, $2)
+      `INSERT INTO administradores (nome, usuario, senha_hash)
+       VALUES ($1, $2, $3)
        ON CONFLICT (usuario) DO NOTHING`,
-      [usuario, senhaHash],
+      [nome, usuario, senhaHash],
     )
 
     const { rows: barbeiros } = await cliente.query(

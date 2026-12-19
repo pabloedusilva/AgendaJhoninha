@@ -5,7 +5,7 @@
  */
 import { Router } from 'express'
 import { assincrono } from '../middlewares/erros.js'
-import { limiteAgendamento, limiteLeituraPublica, limiteInscricaoPush } from '../middlewares/seguranca.js'
+import { limiteAgendamento, limiteLeituraPublica, limiteInscricaoPush, limiteTelefoneCliente } from '../middlewares/seguranca.js'
 import { listarBarbeiros, listarServicos, resumoPublico } from '../modulos/catalogo/catalogo.servico.js'
 import { buscarFotoBarbeiro } from '../modulos/catalogo/foto-barbeiro.js'
 import { horariosDoDia } from '../modulos/disponibilidade/disponibilidade.servico.js'
@@ -132,7 +132,7 @@ rotasPublicas.post(
 
 rotasPublicas.get(
   '/agendamentos',
-  limiteLeituraPublica,
+  limiteTelefoneCliente,
   assincrono(async (requisicao, resposta) => {
     const { telefone: numero } = z.object({ telefone }).parse(requisicao.query)
     resposta.json({ agendamentos: await listarAgendamentosDoCliente(numero) })
@@ -141,6 +141,7 @@ rotasPublicas.get(
 
 rotasPublicas.patch(
   '/agendamentos/:id/cancelar',
+  limiteTelefoneCliente,
   limiteAgendamento,
   assincrono(async (requisicao, resposta) => {
     const id = uuid.parse(requisicao.params.id)

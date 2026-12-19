@@ -39,28 +39,11 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue:wght@400&family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined" rel="stylesheet">
   </head>
   <body class="min-h-dvh bg-gradient-to-b from-bg to-bg-soft text-text">
     <div id="root"></div>
     <script type="module" src="/src/app/index.tsx"></script>
     
-    <!-- Service Worker Registration -->
-    <script>
-      if ('serviceWorker' in navigator) {
-        const register = () => {
-          navigator.serviceWorker
-            .register('/sw.js')
-            .then((reg) => {
-              if (location.hostname === 'localhost') console.log('[SW] Registered:', reg.scope)
-              setInterval(() => reg.update(), 60000)
-            })
-            .catch((err) => console.error('[SW] Registration failed:', err))
-        }
-        if (document.readyState === 'complete') register()
-        else window.addEventListener('load', register, { once: true })
-      }
-    </script>
   </body>
 </html>
 
