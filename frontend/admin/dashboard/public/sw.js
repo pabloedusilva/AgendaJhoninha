@@ -1,7 +1,7 @@
 // Service Worker - Barber App
 // v8: limpa o cache anterior (imagens otimizadas com variantes
 // responsivas e URLs na versão anti-cache v3).
-const CACHE_NAME = 'barber-app-v8'
+const CACHE_NAME = 'barber-app-v9'
 
 const ESSENTIAL_ASSETS = [
   '/',
@@ -35,15 +35,24 @@ self.addEventListener('fetch', (event) => {
   const { request } = event
   if (request.method !== 'GET' || !request.url.startsWith('http')) return
 
-  // Nunca cachear respostas da API (dados autenticados e sempre atuais)
-  if (new URL(request.url).pathname.startsWith('/api/')) return
+  const url = new URL(request.url)
+  // Nunca cachear API, outra origem nem arquivo fora da lista:
+  // Cache Storage sem limite guardando foto/fonte externa só
+  // enche o aparelho e pode prender resposta velha.
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return
+  const caminhoCacheavel =
+    request.mode === 'navigate' ||
+    url.pathname === '/manifest.json' ||
+    url.pathname.startsWith('/assets/') ||
+    url.pathname.startsWith('/favicon/')
+  if (!caminhoCacheavel) return
 
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
         .then((response) => {
           const copy = response.clone()
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy))
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {})
           return response
         })
         .catch(() => caches.match(request).then((r) => r || caches.match('/index.html')))
@@ -57,7 +66,7 @@ self.addEventListener('fetch', (event) => {
         fetch(request)
           .then((response) => {
             if (response.status === 200) {
-              caches.open(CACHE_NAME).then((cache) => cache.put(request, response))
+              caches.open(CACHE_NAME).then((cache) => cache.put(request, response)).catch(() => {})
             }
           })
           .catch(() => {})
@@ -66,7 +75,7 @@ self.addEventListener('fetch', (event) => {
       return fetch(request).then((response) => {
         if (response.status === 200) {
           const copy = response.clone()
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy))
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {})
         }
         return response
       })

@@ -16,6 +16,18 @@ export default defineConfig(({ mode }) => {
   // em qualquer outro modo o servidor fica só nesta máquina e
   // nenhum endereço de rede aparece no terminal.
   const desenvolvimento = mode === 'development'
+  // Build de produção falha fechado: publicar bundle apontando
+  // para localhost ou sem API é pior do que o deploy não sair.
+  if (mode === 'production') {
+    for (const campo of ['VITE_APP_URL', 'VITE_API_URL', 'VITE_DASHBOARD_URL']) {
+      const valor = (env[campo] || '').replace(/\/$/, '')
+      let url: URL | null = null
+      try { url = new URL(valor) } catch { url = null }
+      if (!url || url.protocol !== 'https:' || url.origin !== valor || ['localhost', '127.0.0.1', '::1'].includes(url.hostname)) {
+        throw new Error(`${campo} deve ser a URL HTTPS pública do serviço, sem caminho nem barra final, para build de produção.`)
+      }
+    }
+  }
   return {
   plugins: [
     {
@@ -85,6 +97,7 @@ export default defineConfig(({ mode }) => {
   },
   build: {
     outDir: 'dist',
+    sourcemap: false,
   },
   }
 })

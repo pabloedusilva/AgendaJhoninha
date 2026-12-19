@@ -102,7 +102,7 @@ function carregarSharp() {
 const cacheOtimizacao = new Map()
 let avisouFalhaOtimizacao = false
 
-async function otimizarImagem(arquivo, caminhoPublico, largura, formato) {
+async function otimizarImagem(arquivo, caminhoPublico, largura, formato, falharEmErro = false) {
   const extensao = path.extname(arquivo).toLowerCase()
   const perfil = perfilImagem(caminhoPublico)
   if (extensao !== '.webp' && extensao !== '.png') return readFileSync(arquivo)
@@ -132,8 +132,9 @@ async function otimizarImagem(arquivo, caminhoPublico, largura, formato) {
             })
             .toBuffer()
         } catch (erro) {
-          // Nunca quebrar a exibição por falha de otimização: serve o
-          // arquivo original (o navegador reduz) e avisa no terminal.
+          // Em build, falhar é melhor do que publicar variante com
+          // bytes errados/pesados. Em dev, serve o original e avisa.
+          if (falharEmErro) throw erro
           if (!avisouFalhaOtimizacao) {
             avisouFalhaOtimizacao = true
             console.warn(
@@ -402,6 +403,7 @@ export function imagensGlobais() {
             tarefa.original ?? tarefa.caminhoPublico,
             tarefa.largura,
             tarefa.formato,
+            true,
           )
           if (!tarefa.largura) bytesOriginais += statSync(tarefa.arquivo).size
           bytesEmitidos += conteudo.length

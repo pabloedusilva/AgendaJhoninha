@@ -7,6 +7,11 @@
  */
 import { z } from 'zod'
 
+// Painéis de hospedagem costumam criar variável opcional vazia.
+// Vazio significa ausente; nunca deve derrubar a API nem virar URL.
+const opcional = (esquema) =>
+  z.preprocess((valor) => (typeof valor === 'string' && valor.trim() === '' ? undefined : valor), esquema.optional())
+
 const esquemaAmbiente = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
@@ -25,12 +30,12 @@ const esquemaAmbiente = z.object({
     .default('Agenda Jhoninha'),
   // Sem URL_API, em produção vale a URL que o próprio Render injeta
   // (RENDER_EXTERNAL_URL); no desenvolvimento, localhost na porta.
-  URL_API: z.string().optional(),
-  RENDER_EXTERNAL_URL: z.string().optional(),
+  URL_API: opcional(z.string()),
+  RENDER_EXTERNAL_URL: opcional(z.string()),
   URL_APP_CLIENTE: z.string().default('http://localhost:5173'),
   URL_DASHBOARD: z.string().default('http://localhost:5175'),
   DATABASE_URL: z.string().url('DATABASE_URL inválida'),
-  DATABASE_CA_CERT: z.string().optional(),
+  DATABASE_CA_CERT: opcional(z.string()),
   // Pool enxuto de propósito: a API roda numa instância só e o Supabase
   // (pooler) tem limite de conexões. Poucas conexões bem reutilizadas
   // atendem melhor do que muitas abertas ao mesmo tempo; requisições
@@ -39,7 +44,7 @@ const esquemaAmbiente = z.object({
   // Teto de duração de qualquer consulta: query travada é cancelada
   // pelo banco e devolve a conexão ao pool em vez de segurá-la.
   DATABASE_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(60_000).default(10_000),
-  JWT_SECRET: z.string().min(32, 'JWT_SECRET deve ter pelo menos 32 caracteres'),
+  JWT_SECRET: z.string().min(32, 'JWT_SECRET deve ter pelo menos 32 caracteres').refine((valor) => !/troque|exemplo|placeholder/i.test(valor) && new Set(valor).size >= 12, 'JWT_SECRET parece placeholder ou fraco demais'),
   // Access token curto por desenho: no máximo 15 minutos, mesmo se
   // a variável for preenchida errada no painel.
   JWT_EXPIRA_EM: z
@@ -60,9 +65,7 @@ const esquemaAmbiente = z.object({
   // Opcional: sem CORS_ORIGENS, as origens permitidas são derivadas
   // de URL_APP_CLIENTE e URL_DASHBOARD, para a conexão entre os
   // serviços ter uma fonte única no .env. Preenchido, ele prevalece.
-  CORS_ORIGENS: z
-    .string()
-    .optional()
+  CORS_ORIGENS: opcional(z.string())
     .transform((valor) =>
       valor === undefined
         ? undefined
@@ -72,29 +75,17 @@ const esquemaAmbiente = z.object({
             .filter(Boolean),
     ),
   // Proxy reverso (Render): só confiar em X-Forwarded-For/Proto
-  // quando há proxy de verdade. Em produção ou no Render isso é
-  // ligado automaticamente; TRUST_PROXY=true/false força o valor.
-  TRUST_PROXY: z.enum(['true', 'false']).optional(),
-  RENDER: z.string().optional(),
-  FUSO_HORARIO: z.string().default('America/Sao_Paulo'),
+  // quando há proxy de verdade. NODE_ENV=production sozinho não
+  // prova isso; no Render é automático e TRUST_PROXY força o valor.
+  TRUST_PROXY: opcional(z.enum(['true', 'false'])),
+  RENDER: opcional(z.string()),
+  FUSO_HORARIO: z.string().default('America/Sao_Paulo').refine((valor) => { try { new Intl.DateTimeFormat('pt-BR', { timeZone: valor }); return true } catch { return false } }, 'FUSO_HORARIO inválido'),
   // Notificações push (Web Push/VAPID). Opcionais: sem as três, a API
   // sobe normalmente e apenas não envia push. A chave privada é segredo
   // do servidor e nunca é exposta ao navegador; só a pública é.
-  VAPID_PUBLIC_KEY: z
-    .string()
-    .regex(/^[A-Za-z0-9_-]{80,120}$/, 'VAPID_PUBLIC_KEY inválida (base64url)')
-    .optional(),
-  VAPID_PRIVATE_KEY: z
-    .string()
-    .regex(/^[A-Za-z0-9_-]{40,60}$/, 'VAPID_PRIVATE_KEY inválida (base64url)')
-    .optional(),
-  VAPID_SUBJECT: z
-    .string()
-    .refine(
-      (valor) => valor.startsWith('mailto:') || valor.startsWith('https://'),
-      'VAPID_SUBJECT deve começar com mailto: ou https://',
-    )
-    .optional(),
+  VAPID_PUBLIC_KEY: opcional(z.string().regex(/^[A-Za-z0-9_-]{80,120}$/, 'VAPID_PUBLIC_KEY inválida (base64url)')),
+  VAPID_PRIVATE_KEY: opcional(z.string().regex(/^[A-Za-z0-9_-]{40,60}$/, 'VAPID_PRIVATE_KEY inválida (base64url)')),
+  VAPID_SUBJECT: opcional(z.string().refine((valor) => valor.startsWith('mailto:') || valor.startsWith('https://'), 'VAPID_SUBJECT deve começar com mailto: ou https://')),
 }).superRefine((dados, contexto) => {
   // Cada URL pública e cada origem precisa ser exatamente
   // esquema://host[:porta], sem caminho, consulta ou credenciais:
@@ -123,11 +114,11 @@ const esquemaAmbiente = z.object({
       return
     }
     const local = ['localhost', '127.0.0.1', '::1'].includes(url.hostname)
-    if (dados.NODE_ENV === 'production' && url.protocol !== 'https:' && !local) {
+    if (dados.NODE_ENV === 'production' && (url.protocol !== 'https:' || local)) {
       contexto.addIssue({
         code: z.ZodIssueCode.custom,
         path: [campo],
-        message: `URL sem HTTPS em produção em ${campo}: ${valor}`,
+        message: `URL de produção deve ser HTTPS pública em ${campo}: ${valor}`,
       })
     }
   }
@@ -136,6 +127,18 @@ const esquemaAmbiente = z.object({
   }
   for (const origem of dados.CORS_ORIGENS ?? []) {
     validarUrlPublica('CORS_ORIGENS', origem)
+  }
+  if (dados.RENDER === 'true' && dados.NODE_ENV !== 'production') {
+    contexto.addIssue({ code: z.ZodIssueCode.custom, path: ['NODE_ENV'], message: 'No Render, NODE_ENV deve ser production.' })
+  }
+  try {
+    const banco = new URL(dados.DATABASE_URL)
+    const sslmode = banco.searchParams.get('sslmode')
+    if (!['postgres:', 'postgresql:'].includes(banco.protocol) || !banco.hostname || !banco.username || !banco.password || banco.pathname.length < 2 || sslmode === 'disable') {
+      contexto.addIssue({ code: z.ZodIssueCode.custom, path: ['DATABASE_URL'], message: 'DATABASE_URL deve ser PostgreSQL completa, com TLS não desativado.' })
+    }
+  } catch {
+    contexto.addIssue({ code: z.ZodIssueCode.custom, path: ['DATABASE_URL'], message: 'DATABASE_URL inválida.' })
   }
   const informadas = [dados.VAPID_PUBLIC_KEY, dados.VAPID_PRIVATE_KEY, dados.VAPID_SUBJECT].filter(
     Boolean,
@@ -188,5 +191,5 @@ export const ambiente = Object.freeze({
   confiarProxy:
     resultado.data.TRUST_PROXY !== undefined
       ? resultado.data.TRUST_PROXY === 'true'
-      : resultado.data.NODE_ENV === 'production' || resultado.data.RENDER === 'true',
+      : resultado.data.RENDER === 'true',
 })

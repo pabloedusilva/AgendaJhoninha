@@ -205,7 +205,7 @@ export default function Profile() {
  const [showInstagram, setShowInstagram] = useState(true)
  const [showWhatsapp, setShowWhatsapp] = useState(true)
  // Link público de agendamento: a página do cliente fica na raiz do site.
- const bookingLink = `${window.location.origin}/`
+ const bookingLink = `${(import.meta.env.VITE_CLIENTE_URL || window.location.origin).replace(/\/$/, '')}/`
  const [isLoading, setIsLoading] = useState(true)
  const [isSaving, setIsSaving] = useState(false)
  const [modalOpen, setModalOpen] = useState(false)
