@@ -1,7 +1,7 @@
 // Service Worker - Barber App
 // v8: limpa o cache anterior (imagens otimizadas com variantes
 // responsivas e URLs na versão anti-cache v3).
-const CACHE_NAME = 'barber-app-v9'
+const CACHE_NAME = 'barber-app-v10'
 
 const ESSENTIAL_ASSETS = [
   '/',
@@ -105,28 +105,38 @@ self.addEventListener('push', (event) => {
   try {
     dados = event.data ? event.data.json() : {}
   } catch {
-    dados = { corpo: event.data ? event.data.text() : '' }
+    dados = { body: event.data ? event.data.text() : '' }
   }
 
-  const titulo = dados.titulo || 'Agenda Jhoninha'
+  const titulo = dados.title || 'Agenda Jhoninha'
   const opcoes = {
-    body: dados.corpo || 'Você tem uma novidade na agenda.',
-    icon: dados.icone || ICONE_PADRAO,
+    body: dados.body || 'Você tem uma novidade na agenda.',
+    icon: dados.icon || ICONE_PADRAO,
     badge: dados.badge || ICONE_PADRAO,
     tag: dados.tag || 'agenda-jhoninha',
     renotify: true,
     vibrate: [80, 40, 80],
+    requireInteraction: dados.requireInteraction || false,
     data: {
-      // Só destinos internos são aceitos (sem open redirect).
       url: typeof dados.url === 'string' && dados.url.startsWith('/#/')
         ? dados.url
         : '/#/agendamentos',
       agendamentoId: dados.agendamentoId,
       evento: dados.evento,
+      tipo: dados.tipo,
     },
   }
 
-  event.waitUntil(self.registration.showNotification(titulo, opcoes))
+  event.waitUntil(
+    Promise.all([
+      self.registration.showNotification(titulo, opcoes),
+      self.clients
+        .matchAll({ type: 'window', includeUncontrolled: true })
+        .then((abas) =>
+          abas.forEach((aba) => aba.postMessage({ tipo: 'nova-notificacao' })),
+        ),
+    ]),
+  )
 })
 
 self.addEventListener('notificationclick', (event) => {

@@ -130,13 +130,14 @@ export function notificacoesDoEvento(evento, agendamento) {
  */
 export function payloadDaNotificacao(notificacao) {
  return JSON.stringify({
- titulo: notificacao.titulo,
- corpo: notificacao.corpo,
- icone: notificacao.icone,
+ title: notificacao.titulo,
+ body: notificacao.corpo,
+ icon: notificacao.icone,
  badge: notificacao.badge,
  tag: notificacao.tag,
  url: notificacao.url,
  evento: notificacao.evento,
  agendamentoId: notificacao.agendamentoId,
+ requireInteraction: notificacao.urgencia === 'high',
  })
 }

@@ -74,20 +74,33 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       return
     }
     refresh()
-    // Aba oculta não consulta o banco; ao voltar, atualiza só se a
-    // última busca já tiver mais de um intervalo.
+    
     const intervalo = setInterval(() => {
       if (!document.hidden) refresh()
     }, INTERVALO_ATUALIZACAO_MS)
+    
     const aoVoltar = () => {
       if (!document.hidden && Date.now() - ultimaBusca.current >= INTERVALO_ATUALIZACAO_MS) {
         refresh()
       }
     }
     document.addEventListener('visibilitychange', aoVoltar)
+    
+    const aoReceberPush = (event: MessageEvent) => {
+      if (event.data?.tipo === 'nova-notificacao') {
+        refresh()
+      }
+    }
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', aoReceberPush)
+    }
+    
     return () => {
       clearInterval(intervalo)
       document.removeEventListener('visibilitychange', aoVoltar)
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', aoReceberPush)
+      }
     }
   }, [administrador, refresh])
 
