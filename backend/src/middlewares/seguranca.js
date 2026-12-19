@@ -214,11 +214,11 @@ export const limiteAgendamento = rateLimit({
   message: respostaLimite,
 })
 
-// Inscrição/cancelamento de push: ação rara por aparelho; limite
-// generoso para uso legítimo, mas impede cadastro em massa.
+// Inscrição e consulta de push: limite generoso para permitir verificações
+// frequentes do estado sem bloquear uso legítimo, mas previne abuso.
 export const limiteInscricaoPush = rateLimit({
   windowMs: 60 * 60_000,
-  limit: 60,
+  limit: 120,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   message: respostaLimite,
