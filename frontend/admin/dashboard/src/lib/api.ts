@@ -13,6 +13,7 @@
  *   expostos como ErroApi com a mensagem pronta para exibição.
  */
 import type { Booking } from '../types/bookings'
+import { notificarFalhaDeRede } from './saudeBackend'
 
 const BASE_API = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '')
 
@@ -22,7 +23,6 @@ const BASE_API = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '')
 
 export interface Administrador {
   id: string
-  nome?: string
   usuario: string
   papel: string
 }
@@ -49,6 +49,11 @@ export interface AgendamentoApi {
   precoCentavos: number
   preco: number
   status: StatusAgendamentoApi
+  // Autor gravado pelo servidor; null em cancelamentos antigos,
+  // anteriores ao registro de quem cancelou.
+  canceladoPor: 'profissional' | 'cliente' | null
+  canceladoPorNome: string | null
+  canceladoEm: string | null
   observacoes?: string
   criadoEm: string
 }
@@ -76,13 +81,17 @@ export interface BarbeiroApi {
   nome: string
   especialidade?: string
   fotoUrl?: string
+  // enviada = arquivo do aparelho no banco; externa = URL antiga;
+  // sem-imagem = tela mostra a imagem padrão do profissional.
+  fotoOrigem?: 'enviada' | 'externa' | 'sem-imagem'
   ativo: boolean
 }
 
 export interface DadosBarbeiro {
   nome: string
   especialidade?: string
-  fotoUrl?: string
+  // null limpa a foto (opção "sem imagem" do modal).
+  fotoUrl?: string | null
   ordem?: number
   ativo?: boolean
 }
@@ -219,6 +228,8 @@ function notificarSessaoExpirada(): void {
 interface OpcoesRequisicao {
   metodo?: string
   corpo?: unknown
+  /** Arquivo binário enviado direto no corpo (upload da foto). */
+  corpoBinario?: Blob
   /** Envia o Bearer token (padrão: true). Login/renovar/logout não enviam. */
   autenticado?: boolean
   /** Permite a tentativa única de renovação em 401 (padrão: true). */
@@ -228,6 +239,9 @@ interface OpcoesRequisicao {
 async function executar<T>(caminho: string, opcoes: OpcoesRequisicao): Promise<T> {
   const cabecalhos: Record<string, string> = {}
   if (opcoes.corpo !== undefined) cabecalhos['Content-Type'] = 'application/json'
+  if (opcoes.corpoBinario) {
+    cabecalhos['Content-Type'] = opcoes.corpoBinario.type || 'application/octet-stream'
+  }
   if (opcoes.autenticado !== false && accessToken) {
     cabecalhos.Authorization = `Bearer ${accessToken}`
   }
@@ -238,9 +252,14 @@ async function executar<T>(caminho: string, opcoes: OpcoesRequisicao): Promise<T
       method: opcoes.metodo ?? 'GET',
       headers: cabecalhos,
       credentials: 'include',
-      body: opcoes.corpo !== undefined ? JSON.stringify(opcoes.corpo) : undefined,
+      body:
+        opcoes.corpoBinario ??
+        (opcoes.corpo !== undefined ? JSON.stringify(opcoes.corpo) : undefined),
     })
   } catch {
+    // Backend caiu durante o uso: a tela de carregamento
+    // reaparece imediatamente e volta a consultar /health.
+    notificarFalhaDeRede()
     throw new ErroApi(
       0,
       'rede',
@@ -253,6 +272,7 @@ async function executar<T>(caminho: string, opcoes: OpcoesRequisicao): Promise<T
   const dados: unknown = await resposta.json().catch(() => null)
 
   if (!resposta.ok) {
+    if (resposta.status >= 502) notificarFalhaDeRede()
     const erro = (dados as { erro?: { codigo?: string; mensagem?: string } } | null)?.erro
     throw new ErroApi(
       resposta.status,
@@ -310,9 +330,13 @@ async function requisicaoSemCache<T>(caminho: string, opcoes: OpcoesRequisicao =
   try {
     return await executar<T>(caminho, opcoes)
   } catch (erro) {
+    // 401 de senha atual incorreta NÃO é sessão expirada: não
+    // tenta renovar nem desloga, só mostra o erro aprovado.
     const podeRenovar =
       erro instanceof ErroApi &&
       erro.status === 401 &&
+      erro.codigo !== 'senha_atual_incorreta' &&
+      !caminho.startsWith('/api/admin/autenticacao/') &&
       opcoes.autenticado !== false &&
       opcoes.tentarRenovar !== false
     if (!podeRenovar) throw erro
@@ -320,8 +344,13 @@ async function requisicaoSemCache<T>(caminho: string, opcoes: OpcoesRequisicao =
     // Uma única tentativa de renovação via cookie httpOnly; depois repete.
     try {
       await renovarSessao()
-    } catch {
-      notificarSessaoExpirada()
+    } catch (erroRenovacao) {
+      // Só desloga com 401 definitivo da renovação (sessão
+      // inválida, expirada ou revogada). Falha transitória de
+      // rede/servidor não encerra a sessão salva no navegador.
+      if (erroRenovacao instanceof ErroApi && erroRenovacao.status === 401) {
+        notificarSessaoExpirada()
+      }
       throw erro
     }
     return executar<T>(caminho, { ...opcoes, tentarRenovar: false })
@@ -332,13 +361,41 @@ async function requisicaoSemCache<T>(caminho: string, opcoes: OpcoesRequisicao =
 // Autenticação
 // ---------------------------------------------------------------------------
 
-export async function entrar(usuario: string, senha: string): Promise<Sessao> {
+// Somente o nome de usuário pode ser lembrado no navegador, para
+// preencher o campo de login. A senha NUNCA é salva em
+// localStorage: quem guarda a autenticação é o cookie httpOnly
+// de refresh, inacessível ao JavaScript.
+const CHAVE_USUARIO_LEMBRADO = 'agenda_admin_usuario_lembrado'
+
+export function obterUsuarioLembrado(): string {
+  try {
+    return localStorage.getItem(CHAVE_USUARIO_LEMBRADO) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+export function lembrarUsuario(usuario: string | null): void {
+  try {
+    if (usuario) localStorage.setItem(CHAVE_USUARIO_LEMBRADO, usuario)
+    else localStorage.removeItem(CHAVE_USUARIO_LEMBRADO)
+  } catch {
+    // Navegador sem armazenamento: apenas não lembra.
+  }
+}
+
+export async function entrar(
+  usuario: string,
+  senha: string,
+  manterConectado = false,
+): Promise<Sessao> {
   const sessao = await executar<Sessao>('/api/admin/autenticacao/login', {
     metodo: 'POST',
-    corpo: { usuario, senha },
+    corpo: { usuario, senha, manterConectado },
     autenticado: false,
   })
   accessToken = sessao.accessToken
+  lembrarUsuario(manterConectado ? sessao.administrador.usuario : null)
   return sessao
 }
 
@@ -378,13 +435,31 @@ export async function obterAdministradorAtual(): Promise<Administrador> {
   return administrador
 }
 
-/** Troca a senha; o backend encerra todas as sessões, então é preciso entrar de novo. */
-export async function trocarSenha(senhaAtual: string, novaSenha: string): Promise<void> {
-  await requisicao<void>('/api/admin/autenticacao/senha', {
+/**
+ * Troca a senha mantendo a sessão atual: o backend revoga as
+ * outras sessões, rotaciona o cookie desta e devolve access
+ * token novo. Senha atual errada só retorna o erro, sem deslogar.
+ */
+export async function trocarSenha(senhaAtual: string, novaSenha: string): Promise<Sessao> {
+  const sessao = await requisicao<Sessao>('/api/admin/autenticacao/senha', {
     metodo: 'PUT',
     corpo: { senhaAtual, novaSenha },
+    tentarRenovar: false,
   })
-  accessToken = null
+  accessToken = sessao.accessToken
+  return sessao
+}
+
+/** Troca o nome de usuário mantendo a sessão atual, como na senha. */
+export async function trocarUsuario(novoUsuario: string, senhaAtual: string): Promise<Sessao> {
+  const sessao = await requisicao<Sessao>('/api/admin/autenticacao/usuario', {
+    metodo: 'PUT',
+    corpo: { novoUsuario, senhaAtual },
+    tentarRenovar: false,
+  })
+  accessToken = sessao.accessToken
+  if (obterUsuarioLembrado()) lembrarUsuario(sessao.administrador.usuario)
+  return sessao
 }
 
 // ---------------------------------------------------------------------------
@@ -480,6 +555,27 @@ export async function desativarBarbeiro(id: string): Promise<BarbeiroApi> {
     metodo: 'DELETE',
   })
   return barbeiro
+}
+
+/**
+ * Envia a foto escolhida no aparelho. O arquivo vai binário direto
+ * no corpo (sem nome de arquivo): o backend confere o tipo real,
+ * reprocessa em WebP limitado e grava no banco substituindo a foto
+ * anterior do mesmo profissional.
+ */
+export async function enviarFotoBarbeiro(
+  id: string,
+  arquivo: File,
+): Promise<{ fotoUrl: string; tamanhoBytes: number }> {
+  const { foto } = await requisicao<{
+    foto: { fotoUrl: string; tamanhoBytes: number }
+  }>(`/api/admin/barbeiros/${id}/foto`, { metodo: 'PUT', corpoBinario: arquivo })
+  return foto
+}
+
+/** Opção "sem imagem": apaga a foto enviada e a URL antiga. */
+export async function removerFotoBarbeiro(id: string): Promise<void> {
+  await requisicao<void>(`/api/admin/barbeiros/${id}/foto`, { metodo: 'DELETE' })
 }
 
 export async function listarServicos(): Promise<ServicoApi[]> {
@@ -585,6 +681,16 @@ export async function marcarTodasNotificacoesLidas(): Promise<void> {
   await requisicao<void>('/api/admin/notificacoes/lidas', { metodo: 'PATCH' })
 }
 
+/** Remove uma do modal (arrastar para o lado): oculta, não apaga do banco. */
+export async function ocultarNotificacao(id: string): Promise<void> {
+  await requisicao<void>(`/api/admin/notificacoes/${id}/ocultada`, { metodo: 'PATCH' })
+}
+
+/** "Remover todas": limpa o modal inteiro numa única chamada. */
+export async function ocultarTodasNotificacoes(): Promise<void> {
+  await requisicao<void>('/api/admin/notificacoes/ocultadas', { metodo: 'PATCH' })
+}
+
 export async function obterEstatisticas(): Promise<EstatisticasApi> {
   const { estatisticas } = await requisicao<{ estatisticas: EstatisticasApi }>(
     '/api/admin/estatisticas',
@@ -614,8 +720,12 @@ export function paraBookingUi(agendamento: AgendamentoApi): Booking {
     serviceName: agendamento.servicoNome,
     date: agendamento.data,
     time: agendamento.hora,
+    startsAt: agendamento.inicio,
+    endsAt: agendamento.fim,
     price: agendamento.precoCentavos / 100,
     status: STATUS_PARA_UI[agendamento.status],
+    cancelledBy: agendamento.canceladoPor,
+    cancelledByName: agendamento.canceladoPorNome,
     notes: agendamento.observacoes,
   }
 }

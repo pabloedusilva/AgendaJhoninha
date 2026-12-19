@@ -160,8 +160,8 @@ Ao conceder permissão, uma notificação de teste é enviada:
 {
   title: 'Notificações Ativadas! 🔔',
   body: 'Você receberá lembretes sobre seus agendamentos.',
-  icon: '/assets/images/logos/logo.png',
-  badge: '/assets/images/logos/logo.png',
+  icon: '/assets/images/logos/logo.webp',
+  badge: '/assets/images/logos/logo.webp',
   tag: 'notification-enabled'
 }
 ```

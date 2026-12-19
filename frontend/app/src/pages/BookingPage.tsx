@@ -6,7 +6,9 @@ import Card from '@components/ui/Card'
 import Button from '@components/ui/Button'
 import Input from '@components/ui/Input'
 import ProfessionalsCarousel from '@components/ProfessionalsCarousel'
-import { getImageSrc, handleImageError } from '../utils/imageHelpers'
+import { getServiceImageSrc } from '../utils/imageHelpers'
+import { srcsetImagemServico } from '@imagens/catalogo'
+import ImagemOtimizada from '../components/ui/ImagemOtimizada'
 import {
   ErroApi,
   buscarBarbeiros,
@@ -265,8 +267,7 @@ export default function BookingPage() {
     } catch (erro) {
       const mensagem = erro instanceof Error ? erro.message : 'Não foi possível confirmar o agendamento.'
       if (erro instanceof ErroApi && erro.status === 409) {
-        // Alguém pegou o horário: volta para a grade atualizada e pede outro
-        setErroConfirmacao(`${mensagem} Escolha outro horário.`)
+        setErroConfirmacao(mensagem)
         dispatch({ type: 'setTime', time: '' })
         setTentativaHorarios((n) => n + 1)
         setActive(2)
@@ -369,15 +370,16 @@ export default function BookingPage() {
                       })
                     }}
                   >
-                    <div className="h-36 md:h-40 rounded-xl bg-surface border border-border mb-3 overflow-hidden">
-                      <img
-                        src={getImageSrc(svc.imagemUrl)}
-                        alt={svc.nome}
-                        className="w-full h-full object-cover"
-                        loading="lazy"
-                        onError={handleImageError}
-                      />
-                    </div>
+                    <ImagemOtimizada
+                      src={getServiceImageSrc(svc.imagemUrl)}
+                      alt={svc.nome}
+                      srcSet={srcsetImagemServico(svc.imagemUrl)}
+                      sizes="(max-width: 639px) calc(100vw - 5rem), (max-width: 767px) 45vw, 320px"
+                      containerClassName="h-36 md:h-40 rounded-xl bg-surface border border-border mb-3"
+                      className="w-full h-full object-cover"
+                      width={1000}
+                      height={500}
+                    />
                     <div className="flex items-center justify-between">
                       <div>
                         <div className="font-semibold">{svc.nome}</div>

@@ -167,7 +167,7 @@ export default function WorkingHours() {
   }, [])
 
   useEffect(() => {
-    document.title = 'Agenda Jhoninha | Horários de Funcionamento'
+    document.title = 'AgendaJhoninha - Dashboard'
     ;(async () => {
       try {
         const lista = await listarBarbeiros()

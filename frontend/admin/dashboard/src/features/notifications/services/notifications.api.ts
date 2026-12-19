@@ -2,6 +2,8 @@ import {
   listarNotificacoes,
   marcarNotificacaoLida,
   marcarTodasNotificacoesLidas,
+  ocultarNotificacao,
+  ocultarTodasNotificacoes,
   type NotificacaoApi,
 } from '@barber/lib/api'
 import type { AppNotification } from '../types'
@@ -29,4 +31,14 @@ export async function marcarComoLida(id: string): Promise<void> {
 
 export async function marcarTodasComoLidas(): Promise<void> {
   await marcarTodasNotificacoesLidas()
+}
+
+/** Remove uma do modal: sai da exibição, continua no banco. */
+export async function removerNotificacao(id: string): Promise<void> {
+  await ocultarNotificacao(id)
+}
+
+/** Remove todas do modal de uma vez, sem apagar do banco. */
+export async function removerTodasNotificacoes(): Promise<void> {
+  await ocultarTodasNotificacoes()
 }

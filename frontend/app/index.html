@@ -3,20 +3,35 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Jhoninha do Corte - Agendamentos</title>
+    <title>AgendaJhoninha</title>
     
     <meta name="theme-color" content="#C9953B" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="Jhoninha do Corte" />
+    <meta name="apple-mobile-web-app-title" content="AgendaJhoninha" />
+    <meta name="application-name" content="AgendaJhoninha" />
     <link rel="manifest" href="/manifest.json" />
 
-    <link rel="icon" type="image/x-icon" href="/favicon/favicon.ico" />
-    <link rel="icon" type="image/png" sizes="32x32" href="/favicon/favicon-32x32.png" />
-    <link rel="icon" type="image/png" sizes="16x16" href="/favicon/favicon-16x16.png" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/favicon/apple-touch-icon.png" />
+    <link rel="icon" type="image/x-icon" href="/favicon/favicon.ico?v=3" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon/favicon-32x32.png?v=3" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon/favicon-16x16.png?v=3" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/favicon/apple-touch-icon.png?v=3" />
     
+    <!-- Imagens críticas acima da dobra: preload responsivo, o
+         navegador baixa só a variante adequada ao aparelho. -->
+    <link rel="preload" as="image" type="image/webp" fetchpriority="high"
+      imagesrcset="/assets/images/logos/logo-160w.webp?v=3 160w, /assets/images/logos/logo-320w.webp?v=3 320w, /assets/images/logos/logo-480w.webp?v=3 480w, /assets/images/logos/logo-640w.webp?v=3 640w"
+      imagesizes="(max-width: 480px) 200px, (max-width: 767px) 240px, 320px" />
+    <link rel="preload" as="image" type="image/webp" fetchpriority="high"
+      media="(max-width: 640px)" href="/assets/images/background-640w.webp?v=3" />
+    <link rel="preload" as="image" type="image/webp" fetchpriority="high"
+      media="(min-width: 641px) and (max-width: 1024px)" href="/assets/images/background-960w.webp?v=3" />
+    <link rel="preload" as="image" type="image/webp" fetchpriority="high"
+      media="(min-width: 1025px) and (max-width: 1600px)" href="/assets/images/background-1280w.webp?v=3" />
+    <link rel="preload" as="image" type="image/webp" fetchpriority="high"
+      media="(min-width: 1601px)" href="/assets/images/background.webp?v=3" />
+
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue:wght@400&family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">

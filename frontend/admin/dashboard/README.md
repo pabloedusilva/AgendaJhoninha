@@ -1,4 +1,4 @@
-# Agenda Jhoninha - Dashboard (PWA)
+# AgendaJhoninha - Dashboard - frontend
 
 Aplicação PWA para gerenciamento de agendamentos da barbearia Jhoninha do Corte.
 

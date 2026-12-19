@@ -1,42 +1,62 @@
 # ============================================
-# Agenda Jhoninha - Deploy no Render
-# Três serviços independentes:
-#   1. agenda-jhoninha-api    (backend Node.js)
-#   2. agenda-jhoninha-app    (app público do cliente)
-#   3. agenda-jhoninha-admin  (painel do administrador)
-# As variáveis marcadas com sync: false são preenchidas
-# manualmente no painel do Render (nunca vão para o Git).
+# AgendaJhoninha - Deploy no Render
+# Três serviços independentes, todos acompanhando a main.
+# A develop é integração; produção só recebe merge para a main.
+#
+# rootDir dos estáticos é frontend/ porque os builds importam
+# frontend/imagens e frontend/admin/auth, fora de cada app.
+# autoDeployTrigger desligado de propósito: merge não pode subir
+# a API antes de rodar as migrations no Supabase. Sequência:
+# merge develop -> main, npm run migrar, deploy manual da API,
+# depois app e dashboard. Variáveis sync: false são preenchidas
+# no painel do Render e nunca vão para o Git.
 # ============================================
 services:
-  # --- Backend (API) ---
+  # --- AgendaJhoninha - API ---
   - type: web
     name: agenda-jhoninha-api
     runtime: node
+    branch: main
     rootDir: backend
     plan: free
+    autoDeployTrigger: 'off'
+    buildFilter:
+      paths:
+        - backend/**
+        - render.yaml
     buildCommand: npm ci --omit=dev
     startCommand: npm start
-    healthCheckPath: /api/saude
+    healthCheckPath: /health
     envVars:
+      - key: NODE_VERSION
+        value: '22'
       - key: NODE_ENV
         value: production
+      - key: NOME_APLICACAO
+        value: Agenda Jhoninha
+      # Fonte única das origens permitidas (CORS/CSRF). Não criar
+      # CORS_ORIGENS nem URL_API manuais: divergência silenciosa
+      # quebra a sessão; a URL da API vem do próprio Render.
+      - key: URL_APP_CLIENTE
+        sync: false # URL HTTPS pública do app, sem barra no final
+      - key: URL_DASHBOARD
+        sync: false # URL HTTPS pública da dashboard, sem barra no final
       - key: DATABASE_URL
-        sync: false # connection string do pooler do Supabase
+        sync: false # pooler do Supabase em modo transaction, porta 6543
+      - key: DATABASE_CA_CERT
+        sync: false # CA do Supabase para verificar o TLS do banco
+      # Gerado uma vez na criação. Não regenerar em ressincronização
+      # do blueprint: derruba sessões e sucessores cifrados.
       - key: JWT_SECRET
         generateValue: true
-      - key: CORS_ORIGENS
-        sync: false # URLs do app e do admin, separadas por vírgula
       - key: FUSO_HORARIO
         value: America/Sao_Paulo
-      # Pool enxuto: protege o limite de conexões do Supabase quando
-      # muitas requisições chegam ao mesmo tempo.
       - key: DATABASE_POOL_MAX
         value: '5'
       - key: DATABASE_TIMEOUT_MS
         value: '10000'
-      # Notificações push (Web Push/VAPID): gere com
-      # `npx web-push generate-vapid-keys` e preencha no painel.
-      # A chave privada é segredo e nunca vai para o Git.
+      # Push é opcional: ou as três preenchidas, ou nenhuma.
+      # Variável criada vazia é tratada como ausente pela API.
       - key: VAPID_PUBLIC_KEY
         sync: false
       - key: VAPID_PRIVATE_KEY
@@ -44,21 +64,48 @@ services:
       - key: VAPID_SUBJECT
         sync: false # ex.: mailto:contato@seudominio.com.br
 
-  # --- App público do cliente ---
+  # --- AgendaJhoninha - App - Frontend ---
   - type: web
     name: agenda-jhoninha-app
     runtime: static
-    rootDir: frontend/app
-    buildCommand: npm ci && npm run build
-    staticPublishPath: ./dist
+    branch: main
+    rootDir: frontend
+    autoDeployTrigger: 'off'
+    buildFilter:
+      paths:
+        - frontend/app/**
+        - frontend/imagens/**
+        - render.yaml
+    buildCommand: cd app && npm ci --include=dev && npm run build
+    staticPublishPath: app/dist
     envVars:
+      - key: NODE_VERSION
+        value: '22'
+      - key: VITE_APP_NOME
+        value: AgendaJhoninha - App
+      - key: VITE_APP_URL
+        sync: false # URL HTTPS pública deste app, sem barra no final
       - key: VITE_API_URL
-        sync: false # URL pública da API, sem barra no final
+        sync: false # URL HTTPS pública da API, sem barra no final
+      - key: VITE_DASHBOARD_URL
+        sync: false # URL HTTPS pública da dashboard, sem barra no final
+    # HashRouter: só rotas conhecidas reescrevem para o index.
+    # Sem curinga /*, asset ausente responde 404 de verdade em
+    # vez de HTML guardado em cache como se fosse imagem/script.
     routes:
       - type: rewrite
-        source: /*
+        source: /agendar
+        destination: /index.html
+      - type: rewrite
+        source: /agendamentos
         destination: /index.html
     headers:
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+      - path: /*
+        name: Strict-Transport-Security
+        value: max-age=31536000; includeSubDomains
       - path: /*
         name: X-Content-Type-Options
         value: nosniff
@@ -68,25 +115,108 @@ services:
       - path: /*
         name: X-Frame-Options
         value: DENY
-      - path: /assets/*
+      - path: /*
+        name: Permissions-Policy
+        value: camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()
+      - path: /*
+        name: Cross-Origin-Opener-Policy
+        value: same-origin
+      - path: /*
+        name: Cross-Origin-Resource-Policy
+        value: same-origin
+      # HTML, service worker e manifesto sempre revalidam: é isso
+      # que faz o PWA enxergar deploy novo sem ficar preso no antigo.
+      - path: /
+        name: Cache-Control
+        value: public, max-age=0, must-revalidate
+      - path: /index.html
+        name: Cache-Control
+        value: public, max-age=0, must-revalidate
+      - path: /sw.js
+        name: Cache-Control
+        value: public, max-age=0, must-revalidate
+      - path: /manifest.json
+        name: Cache-Control
+        value: public, max-age=0, must-revalidate
+      # Imagens têm nome fixo: cache curto com revalidação. Imutável
+      # só nos bundles com hash do Vite, sem regra ampla /assets/*
+      # que também casaria com /assets/images/*.
+      - path: /assets/images/*
+        name: Cache-Control
+        value: public, max-age=86400, stale-while-revalidate=604800
+      - path: /favicon/*
+        name: Cache-Control
+        value: public, max-age=86400, stale-while-revalidate=604800
+      - path: /assets/index-*.js
+        name: Cache-Control
+        value: public, max-age=31536000, immutable
+      - path: /assets/index-*.css
         name: Cache-Control
         value: public, max-age=31536000, immutable
 
-  # --- Painel do administrador ---
+  # --- AgendaJhoninha - Dashboard - frontend ---
   - type: web
     name: agenda-jhoninha-admin
     runtime: static
-    rootDir: frontend/admin/dashboard
-    buildCommand: npm ci && npm run build
-    staticPublishPath: ./dist
+    branch: main
+    rootDir: frontend
+    autoDeployTrigger: 'off'
+    buildFilter:
+      paths:
+        - frontend/admin/**
+        - frontend/imagens/**
+        - render.yaml
+    buildCommand: cd admin/dashboard && npm ci --include=dev && npm run build
+    staticPublishPath: admin/dashboard/dist
     envVars:
+      - key: NODE_VERSION
+        value: '22'
+      - key: VITE_APP_NOME
+        value: AgendaJhoninha - Dashboard
+      - key: VITE_APP_URL
+        sync: false # URL HTTPS pública desta dashboard, sem barra no final
       - key: VITE_API_URL
-        sync: false # URL pública da API, sem barra no final
+        sync: false # URL HTTPS pública da API, sem barra no final
+      - key: VITE_CLIENTE_URL
+        sync: false # URL HTTPS pública do app, sem barra no final
     routes:
       - type: rewrite
-        source: /*
+        source: /login
+        destination: /index.html
+      - type: rewrite
+        source: /dashboard
+        destination: /index.html
+      - type: rewrite
+        source: /agendamentos
+        destination: /index.html
+      - type: rewrite
+        source: /agendamentos/*
+        destination: /index.html
+      - type: rewrite
+        source: /historico
+        destination: /index.html
+      - type: rewrite
+        source: /servicos
+        destination: /index.html
+      - type: rewrite
+        source: /profissionais
+        destination: /index.html
+      - type: rewrite
+        source: /horarios
+        destination: /index.html
+      - type: rewrite
+        source: /configuracoes
+        destination: /index.html
+      - type: rewrite
+        source: /conta
         destination: /index.html
     headers:
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+      - path: /*
+        name: Strict-Transport-Security
+        value: max-age=31536000; includeSubDomains
       - path: /*
         name: X-Content-Type-Options
         value: nosniff
@@ -97,8 +227,43 @@ services:
         name: X-Frame-Options
         value: DENY
       - path: /*
+        name: Permissions-Policy
+        value: camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()
+      - path: /*
+        name: Cross-Origin-Opener-Policy
+        value: same-origin
+      - path: /*
+        name: Cross-Origin-Resource-Policy
+        value: same-origin
+      - path: /*
         name: X-Robots-Tag
         value: noindex, nofollow
-      - path: /assets/*
+      # HTML, service worker e manifesto sempre revalidam: é isso
+      # que faz o PWA enxergar deploy novo sem ficar preso no antigo.
+      - path: /
+        name: Cache-Control
+        value: public, max-age=0, must-revalidate
+      - path: /index.html
+        name: Cache-Control
+        value: public, max-age=0, must-revalidate
+      - path: /sw.js
+        name: Cache-Control
+        value: public, max-age=0, must-revalidate
+      - path: /manifest.json
+        name: Cache-Control
+        value: public, max-age=0, must-revalidate
+      # Imagens têm nome fixo: cache curto com revalidação. Imutável
+      # só nos bundles com hash do Vite, sem regra ampla /assets/*
+      # que também casaria com /assets/images/*.
+      - path: /assets/images/*
+        name: Cache-Control
+        value: public, max-age=86400, stale-while-revalidate=604800
+      - path: /favicon/*
+        name: Cache-Control
+        value: public, max-age=86400, stale-while-revalidate=604800
+      - path: /assets/index-*.js
+        name: Cache-Control
+        value: public, max-age=31536000, immutable
+      - path: /assets/index-*.css
         name: Cache-Control
         value: public, max-age=31536000, immutable

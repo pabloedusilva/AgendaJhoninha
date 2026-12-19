@@ -3,10 +3,18 @@
  * Todas exigem access token de admin, exceto login/refresh/logout,
  * que são protegidas por rate limit e verificação de Origin.
  */
-import { Router } from 'express'
+import express, { Router } from 'express'
 import { assincrono } from '../middlewares/erros.js'
 import { exigirAdmin } from '../middlewares/autenticacao.js'
-import { exigirOrigemPermitida, limiteLogin, limiteSessao, limiteInscricaoPush } from '../middlewares/seguranca.js'
+import {
+  exigirOrigemPermitida,
+  limiteContaSensivel,
+  limiteLogin,
+  limiteLoginConta,
+  limiteSessao,
+  limiteInscricaoPush,
+  limiteUploadFoto,
+} from '../middlewares/seguranca.js'
 import {
   NOME_COOKIE_REFRESH,
   login,
@@ -14,6 +22,7 @@ import {
   opcoesCookieRefresh,
   renovarSessao,
   trocarSenha,
+  trocarUsuario,
 } from '../modulos/autenticacao/autenticacao.servico.js'
 import {
   atualizarBarbeiro,
@@ -29,19 +38,28 @@ import {
   listarBarbeiros,
   listarBloqueios,
   listarFuncionamento,
-  listarNotificacoes,
   listarServicos,
-  marcarNotificacaoLida,
-  marcarTodasNotificacoesLidas,
   obterPerfil,
   removerBloqueio,
 } from '../modulos/catalogo/catalogo.servico.js'
+import {
+  LIMITE_UPLOAD_BYTES,
+  removerFotoBarbeiro,
+  salvarFotoBarbeiro,
+} from '../modulos/catalogo/foto-barbeiro.js'
 import {
   alterarStatusAgendamento,
   buscarAgendamentoAdmin,
   criarAgendamento,
   listarAgendamentosAdmin,
 } from '../modulos/agendamentos/agendamentos.servico.js'
+import {
+  listarNotificacoes,
+  marcarNotificacaoLida,
+  marcarTodasNotificacoesLidas,
+  ocultarNotificacao,
+  ocultarTodasNotificacoes,
+} from '../modulos/notificacoes/notificacoes.servico.js'
 import {
   dataLocal,
   esquemaAtualizarBarbeiro,
@@ -57,6 +75,7 @@ import {
   esquemaServico,
   esquemaStatus,
   esquemaTrocarSenha,
+  esquemaTrocarUsuario,
   uuid,
 } from './validacoes.js'
 import {
@@ -79,8 +98,19 @@ function lerCookie(requisicao, nome) {
   return undefined
 }
 
-function responderSessao(resposta, sessao) {
-  resposta.cookie(NOME_COOKIE_REFRESH, sessao.refreshToken, opcoesCookieRefresh())
+function responderSessao(requisicao, resposta, sessao) {
+  resposta.cookie(
+    NOME_COOKIE_REFRESH,
+    sessao.refreshToken,
+    opcoesCookieRefresh({
+      persistente: sessao.persistente,
+      expiraEm: sessao.expiraEm,
+      // Atrás do proxy do Render, requisicao.secure reflete o HTTPS
+      // original (trust proxy): o cookie nasce cross-site mesmo se
+      // NODE_ENV não estiver como production no painel.
+      requisicaoSegura: requisicao.secure,
+    }),
+  )
   resposta.json({ accessToken: sessao.accessToken, administrador: sessao.administrador })
 }
 
@@ -89,10 +119,11 @@ function responderSessao(resposta, sessao) {
 rotasAdmin.post(
   '/autenticacao/login',
   limiteLogin,
+  limiteLoginConta,
   exigirOrigemPermitida,
   assincrono(async (requisicao, resposta) => {
-    const { usuario, senha } = esquemaLogin.parse(requisicao.body)
-    responderSessao(resposta, await login(usuario, senha))
+    const { usuario, senha, manterConectado } = esquemaLogin.parse(requisicao.body)
+    responderSessao(requisicao, resposta, await login(usuario, senha, { manterConectado }))
   }),
 )
 
@@ -101,7 +132,7 @@ rotasAdmin.post(
   limiteSessao,
   exigirOrigemPermitida,
   assincrono(async (requisicao, resposta) => {
-    responderSessao(resposta, await renovarSessao(lerCookie(requisicao, NOME_COOKIE_REFRESH)))
+    responderSessao(requisicao, resposta, await renovarSessao(lerCookie(requisicao, NOME_COOKIE_REFRESH)))
   }),
 )
 
@@ -111,7 +142,10 @@ rotasAdmin.post(
   exigirOrigemPermitida,
   assincrono(async (requisicao, resposta) => {
     await logout(lerCookie(requisicao, NOME_COOKIE_REFRESH))
-    resposta.clearCookie(NOME_COOKIE_REFRESH, { ...opcoesCookieRefresh(), maxAge: undefined })
+    resposta.clearCookie(NOME_COOKIE_REFRESH, {
+      ...opcoesCookieRefresh({ requisicaoSegura: requisicao.secure }),
+      maxAge: undefined,
+    })
     resposta.status(204).end()
   }),
 )
@@ -123,12 +157,44 @@ rotasAdmin.get('/autenticacao/eu', (requisicao, resposta) => {
   resposta.json({ administrador: requisicao.administrador })
 })
 
+// Trocar senha/usuário exige a senha atual, revoga as outras
+// sessões e mantém a atual válida (nova sessão na resposta).
+// Senha atual errada retorna erro claro sem encerrar a sessão.
 rotasAdmin.put(
   '/autenticacao/senha',
+  limiteContaSensivel,
+  exigirOrigemPermitida,
   assincrono(async (requisicao, resposta) => {
     const { senhaAtual, novaSenha } = esquemaTrocarSenha.parse(requisicao.body)
-    await trocarSenha(requisicao.administrador.id, senhaAtual, novaSenha)
-    resposta.status(204).end()
+    responderSessao(
+      requisicao,
+      resposta,
+      await trocarSenha(
+        requisicao.administrador.id,
+        senhaAtual,
+        novaSenha,
+        lerCookie(requisicao, NOME_COOKIE_REFRESH),
+      ),
+    )
+  }),
+)
+
+rotasAdmin.put(
+  '/autenticacao/usuario',
+  limiteContaSensivel,
+  exigirOrigemPermitida,
+  assincrono(async (requisicao, resposta) => {
+    const { novoUsuario, senhaAtual } = esquemaTrocarUsuario.parse(requisicao.body)
+    responderSessao(
+      requisicao,
+      resposta,
+      await trocarUsuario(
+        requisicao.administrador.id,
+        novoUsuario,
+        senhaAtual,
+        lerCookie(requisicao, NOME_COOKIE_REFRESH),
+      ),
+    )
   }),
 )
 
@@ -202,6 +268,54 @@ rotasAdmin.delete(
   '/barbeiros/:id',
   assincrono(async (requisicao, resposta) => {
     resposta.json({ barbeiro: await desativarBarbeiro(uuid.parse(requisicao.params.id)) })
+  }),
+)
+
+// Foto do profissional enviada do aparelho: o corpo é o arquivo
+// binário direto, sem multipart e sem nome de arquivo — nada do
+// cliente vira caminho no servidor. O teto de 5 MB é aplicado na
+// leitura do corpo, antes de qualquer processamento; tipo real,
+// dimensões e reprocessamento em WebP limitado ficam no serviço.
+// Origin obrigatória porque a dashboard é a única cliente e a
+// requisição muda estado com credencial de administrador.
+const lerFotoEnviada = express.raw({
+  type: ['image/jpeg', 'image/png', 'image/webp'],
+  limit: LIMITE_UPLOAD_BYTES,
+})
+
+rotasAdmin.put(
+  '/barbeiros/:id/foto',
+  limiteUploadFoto,
+  exigirOrigemPermitida,
+  (requisicao, resposta, proximo) => {
+    lerFotoEnviada(requisicao, resposta, (erro) => {
+      if (erro?.type === 'entity.too.large') {
+        return resposta.status(413).json({
+          erro: {
+            codigo: 'foto_muito_grande',
+            mensagem: 'A foto passa de 5 MB. Escolha uma imagem menor.',
+          },
+        })
+      }
+      return proximo(erro)
+    })
+  },
+  assincrono(async (requisicao, resposta) => {
+    const id = uuid.parse(requisicao.params.id)
+    const foto = await salvarFotoBarbeiro(id, requisicao.body)
+    resposta.json({ foto })
+  }),
+)
+
+// "Sem imagem" no modal: apaga a foto enviada e a URL antiga; a
+// tela passa a mostrar a imagem padrão do profissional.
+rotasAdmin.delete(
+  '/barbeiros/:id/foto',
+  limiteUploadFoto,
+  exigirOrigemPermitida,
+  assincrono(async (requisicao, resposta) => {
+    await removerFotoBarbeiro(uuid.parse(requisicao.params.id))
+    resposta.status(204).end()
   }),
 )
 
@@ -299,6 +413,23 @@ rotasAdmin.patch(
   '/notificacoes/lidas',
   assincrono(async (_requisicao, resposta) => {
     resposta.json({ marcadas: await marcarTodasNotificacoesLidas() })
+  }),
+)
+
+// Remover do modal não apaga do banco: só oculta da exibição
+// (arrastar para o lado = uma; "remover todas" = todas de uma vez).
+rotasAdmin.patch(
+  '/notificacoes/ocultadas',
+  assincrono(async (_requisicao, resposta) => {
+    resposta.json({ removidas: await ocultarTodasNotificacoes() })
+  }),
+)
+
+rotasAdmin.patch(
+  '/notificacoes/:id/ocultada',
+  assincrono(async (requisicao, resposta) => {
+    await ocultarNotificacao(uuid.parse(requisicao.params.id))
+    resposta.status(204).end()
   }),
 )
 

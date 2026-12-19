@@ -1,23 +1,35 @@
 import { useEffect, useState, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { useNotification } from '../../contexts/NotificationContext'
-import { handleImageError } from '../../utils/imageHelpers'
+import { getFotoProfissionalSrcSet, getImageSrc } from '../../utils/imageHelpers'
+import ImageWithFallback from '../../components/ui/ImageWithFallback'
 import {
   atualizarBarbeiro,
   criarBarbeiro,
   desativarBarbeiro,
+  enviarFotoBarbeiro,
   listarBarbeiros,
+  removerFotoBarbeiro,
   mensagemDeErro,
   type BarbeiroApi,
 } from '../../lib/api'
+import {
+  IMAGEM_PROFISSIONAL_PADRAO,
+  IMAGEM_PROFISSIONAL_PADRAO_SRCSET,
+} from '@imagens/catalogo'
 
-const FOTO_PADRAO = '/assets/images/defaults/default.webp'
+// Mesmo teto que o backend aplica na leitura do corpo: conferir no
+// aparelho evita enviar arquivo grande para só então receber erro.
+const LIMITE_FOTO_BYTES = 5 * 1024 * 1024
+const TIPOS_FOTO_ACEITOS = ['image/jpeg', 'image/png', 'image/webp']
 
 interface Professional {
   id: string
   name: string
   specialty: string
   image: string
+  fotoUrl?: string
+  fotoOrigem: 'enviada' | 'externa' | 'sem-imagem'
   active: boolean
 }
 
@@ -26,7 +38,9 @@ function paraProfissionalUi(barbeiro: BarbeiroApi): Professional {
     id: barbeiro.id,
     name: barbeiro.nome,
     specialty: barbeiro.especialidade ?? '',
-    image: barbeiro.fotoUrl || FOTO_PADRAO,
+    image: getImageSrc(barbeiro.fotoUrl),
+    fotoUrl: barbeiro.fotoUrl,
+    fotoOrigem: barbeiro.fotoOrigem ?? (barbeiro.fotoUrl ? 'externa' : 'sem-imagem'),
     active: barbeiro.ativo,
   }
 }
@@ -42,13 +56,47 @@ export default function Staff() {
   const [isSaving, setIsSaving] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
 
-  // Form state (a foto é uma URL: a API não recebe upload de arquivo)
   const [formData, setFormData] = useState({
     name: '',
     specialty: '',
-    imageUrl: '',
     active: true
   })
+  // Foto do modal: manter a atual, enviar uma nova do aparelho ou
+  // ficar sem imagem (imagem padrão do profissional na tela).
+  const [fotoModo, setFotoModo] = useState<'atual' | 'nova' | 'sem-imagem'>('sem-imagem')
+  const [arquivoFoto, setArquivoFoto] = useState<File | null>(null)
+  const [previewFoto, setPreviewFoto] = useState<string | null>(null)
+  const [erroFoto, setErroFoto] = useState<string | null>(null)
+
+  // A prévia local usa URL temporária do navegador; revogar ao
+  // trocar/fechar evita segurar o arquivo na memória da aba.
+  useEffect(() => {
+    return () => {
+      if (previewFoto) URL.revokeObjectURL(previewFoto)
+    }
+  }, [previewFoto])
+
+  const limparArquivoFoto = () => {
+    setArquivoFoto(null)
+    setPreviewFoto(null)
+    setErroFoto(null)
+  }
+
+  const escolherFoto = (arquivo: File | undefined) => {
+    if (!arquivo) return
+    if (!TIPOS_FOTO_ACEITOS.includes(arquivo.type)) {
+      setErroFoto('Formato não aceito. Escolha uma foto JPG, PNG ou WebP.')
+      return
+    }
+    if (arquivo.size > LIMITE_FOTO_BYTES) {
+      setErroFoto('A foto passa de 5 MB. Escolha uma imagem menor.')
+      return
+    }
+    setErroFoto(null)
+    setArquivoFoto(arquivo)
+    setPreviewFoto(URL.createObjectURL(arquivo))
+    setFotoModo('nova')
+  }
 
   const loadProfessionals = useCallback(async () => {
     setIsLoading(true)
@@ -63,13 +111,15 @@ export default function Staff() {
   }, [])
 
   useEffect(() => {
-    document.title = 'Agenda Jhoninha | Profissionais'
+    document.title = 'AgendaJhoninha - Dashboard'
     loadProfessionals()
   }, [loadProfessionals])
 
   const openAddModal = () => {
     setEditingProfessional(null)
-    setFormData({ name: '', specialty: '', imageUrl: '', active: true })
+    setFormData({ name: '', specialty: '', active: true })
+    limparArquivoFoto()
+    setFotoModo('sem-imagem')
     setModalOpen(true)
   }
 
@@ -78,35 +128,55 @@ export default function Staff() {
     setFormData({
       name: professional.name,
       specialty: professional.specialty,
-      imageUrl: professional.image === FOTO_PADRAO ? '' : professional.image,
       active: professional.active
     })
+    limparArquivoFoto()
+    setFotoModo(professional.fotoOrigem === 'sem-imagem' ? 'sem-imagem' : 'atual')
     setModalOpen(true)
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (erroFoto) return
     const dados = {
       nome: formData.name.trim(),
       especialidade: formData.specialty.trim() || undefined,
-      fotoUrl: formData.imageUrl.trim() || undefined,
       ativo: formData.active
     }
     setIsSaving(true)
     try {
-      if (editingProfessional) {
-        const atualizado = paraProfissionalUi(
-          await atualizarBarbeiro(editingProfessional.id, dados),
+      // Primeiro os dados do profissional; a foto vai em seguida,
+      // porque o upload precisa do id dele. Se a foto falhar, o
+      // cadastro já salvo vira o item em edição para tentar de novo
+      // sem duplicar o profissional.
+      let salvo = editingProfessional
+        ? paraProfissionalUi(await atualizarBarbeiro(editingProfessional.id, dados))
+        : paraProfissionalUi(await criarBarbeiro(dados))
+      setProfessionals((prev) =>
+        editingProfessional
+          ? prev.map((prof) => (prof.id === salvo.id ? salvo : prof))
+          : [...prev, salvo],
+      )
+      setEditingProfessional(salvo)
+      try {
+        if (fotoModo === 'nova' && arquivoFoto) {
+          await enviarFotoBarbeiro(salvo.id, arquivoFoto)
+        } else if (fotoModo === 'sem-imagem' && salvo.fotoOrigem !== 'sem-imagem') {
+          await removerFotoBarbeiro(salvo.id)
+        }
+      } catch (error) {
+        await loadProfessionals()
+        showError(
+          'Profissional salvo, mas a foto não',
+          `${mensagemDeErro(error)} Tente enviar a foto novamente.`,
         )
-        setProfessionals((prev) =>
-          prev.map((prof) => (prof.id === atualizado.id ? atualizado : prof)),
-        )
-        showSuccess('Profissional atualizado!', 'As alterações foram salvas com sucesso.')
-      } else {
-        const criado = paraProfissionalUi(await criarBarbeiro(dados))
-        setProfessionals((prev) => [...prev, criado])
-        showSuccess('Profissional adicionado!', 'Novo profissional cadastrado com sucesso.')
+        return
       }
+      await loadProfessionals()
+      showSuccess(
+        editingProfessional ? 'Profissional atualizado!' : 'Profissional adicionado!',
+        'As alterações foram salvas com sucesso.',
+      )
       setModalOpen(false)
     } catch (error) {
       showError('Erro ao salvar', mensagemDeErro(error))
@@ -185,14 +255,16 @@ export default function Staff() {
                   Inativo
                 </span>
               )}
-              <div className="w-32 h-32 mx-auto mb-4 rounded-full overflow-hidden bg-surface border-4 border-gold/20">
-                <img
-                  src={professional.image}
-                  alt={professional.name}
-                  className="w-full h-full object-cover"
-                  onError={handleImageError}
-                />
-              </div>
+              <ImageWithFallback
+                src={professional.image}
+                srcSet={getFotoProfissionalSrcSet(professional.fotoUrl)}
+                alt={professional.name}
+                containerClassName="w-32 h-32 mx-auto mb-4 rounded-full bg-surface border-4 border-gold/20"
+                className="w-full h-full object-cover"
+                width={256}
+                height={256}
+                sizes="128px"
+              />
               <h3 className="text-xl font-semibold text-text mb-1">{professional.name}</h3>
               {professional.specialty && (
                 <p className="text-sm text-text-dim mb-2">{professional.specialty}</p>
@@ -247,19 +319,86 @@ export default function Staff() {
             {/* Form */}
             <form onSubmit={handleSubmit} className="grid gap-6">
               <div className="card">
-                {/* Foto (URL) */}
+                {/* Foto do profissional: arquivo do aparelho ou sem imagem */}
                 <div className="flex flex-col items-center mb-6">
-                  <div className="w-40 h-40 mb-4 rounded-full overflow-hidden bg-surface border-4 border-gold/20">
-                    <img
-                      src={formData.imageUrl || FOTO_PADRAO}
-                      alt="Preview"
-                      className="w-full h-full object-cover"
-                      onError={handleImageError}
-                    />
+                  <ImageWithFallback
+                    src={
+                      fotoModo === 'nova' && previewFoto
+                        ? previewFoto
+                        : fotoModo === 'sem-imagem'
+                          ? IMAGEM_PROFISSIONAL_PADRAO
+                          : (editingProfessional?.image ?? IMAGEM_PROFISSIONAL_PADRAO)
+                    }
+                    srcSet={
+                      fotoModo === 'sem-imagem'
+                        ? IMAGEM_PROFISSIONAL_PADRAO_SRCSET
+                        : fotoModo === 'atual'
+                          ? getFotoProfissionalSrcSet(editingProfessional?.fotoUrl)
+                          : undefined
+                    }
+                    alt="Foto do profissional"
+                    containerClassName="w-40 h-40 mb-4 rounded-full bg-surface border-4 border-gold/20"
+                    className="w-full h-full object-cover"
+                    width={320}
+                    height={320}
+                    sizes="160px"
+                  />
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <label
+                      className={`btn cursor-pointer ${fotoModo === 'nova' ? 'btn-primary' : 'btn-outline'}`}
+                    >
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+                      </svg>
+                      {fotoModo === 'nova' ? 'Trocar foto' : 'Escolher foto'}
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        className="sr-only"
+                        aria-label="Escolher foto do profissional no aparelho"
+                        disabled={isSaving}
+                        onChange={(e) => {
+                          escolherFoto(e.target.files?.[0])
+                          e.target.value = ''
+                        }}
+                      />
+                    </label>
+                    {editingProfessional && editingProfessional.fotoOrigem !== 'sem-imagem' && fotoModo !== 'atual' && (
+                      <button
+                        type="button"
+                        className="btn btn-outline"
+                        disabled={isSaving}
+                        onClick={() => {
+                          limparArquivoFoto()
+                          setFotoModo('atual')
+                        }}
+                      >
+                        Manter foto atual
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className={`btn ${fotoModo === 'sem-imagem' ? 'btn-primary' : 'btn-outline'}`}
+                      disabled={isSaving}
+                      aria-pressed={fotoModo === 'sem-imagem'}
+                      onClick={() => {
+                        limparArquivoFoto()
+                        setFotoModo('sem-imagem')
+                      }}
+                    >
+                      Sem imagem
+                    </button>
                   </div>
-                  <p className="text-xs text-text-dim mt-2 text-center">
-                    Cole o endereço (URL) de uma foto do profissional
+                  <p className="text-xs text-text-dim mt-3 text-center max-w-sm">
+                    {fotoModo === 'sem-imagem'
+                      ? 'Sem foto própria: aparece a imagem padrão do profissional.'
+                      : 'Foto JPG, PNG ou WebP de até 5 MB. Ela é otimizada antes de ser guardada.'}
                   </p>
+                  {erroFoto && (
+                    <p role="alert" className="text-sm text-red-400 mt-2 text-center">
+                      {erroFoto}
+                    </p>
+                  )}
                 </div>
 
                 {/* Form Fields */}
@@ -283,16 +422,6 @@ export default function Staff() {
                       onChange={(e) => setFormData({ ...formData, specialty: e.target.value })}
                       className="w-full px-4 py-3 bg-surface border border-border rounded-xl text-text placeholder:text-muted focus:outline-none focus:border-gold transition-colors"
                       placeholder="Ex: Degradê e barba"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-text mb-2">URL da Foto (opcional)</label>
-                    <input
-                      type="url"
-                      value={formData.imageUrl}
-                      onChange={(e) => setFormData({ ...formData, imageUrl: e.target.value })}
-                      className="w-full px-4 py-3 bg-surface border border-border rounded-xl text-text placeholder:text-muted focus:outline-none focus:border-gold transition-colors"
-                      placeholder="https://..."
                     />
                   </div>
                   <label className="flex items-center gap-2 cursor-pointer">

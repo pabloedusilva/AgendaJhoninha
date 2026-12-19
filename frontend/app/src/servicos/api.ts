@@ -7,6 +7,8 @@
  * convertidos em ErroApi, para a tela exibir a mensagem do servidor.
  */
 
+import { notificarFalhaDeRede } from './saudeBackend'
+
 const URL_BASE = (import.meta.env.VITE_API_URL ?? 'http://localhost:3000').replace(/\/+$/, '')
 
 export class ErroApi extends Error {
@@ -87,6 +89,11 @@ export interface Agendamento {
   precoCentavos: number
   preco: number
   status: StatusAgendamento
+  // Autor gravado pelo servidor; null em cancelamentos antigos,
+  // anteriores ao registro de quem cancelou.
+  canceladoPor: 'profissional' | 'cliente' | null
+  canceladoPorNome: string | null
+  canceladoEm: string | null
   observacoes?: string
   criadoEm: string // ISO
 }
@@ -146,6 +153,9 @@ async function requisitar<T>(caminho: string, opcoes?: RequestInit): Promise<T> 
       },
     })
   } catch {
+    // Backend caiu durante o uso: a tela de carregamento
+    // reaparece imediatamente e volta a consultar /health.
+    notificarFalhaDeRede()
     throw new ErroApi('Não foi possível conectar ao servidor. Verifique sua conexão e tente novamente.', 0)
   }
 
@@ -154,6 +164,7 @@ async function requisitar<T>(caminho: string, opcoes?: RequestInit): Promise<T> 
     | null
 
   if (!resposta.ok) {
+    if (resposta.status >= 502) notificarFalhaDeRede()
     throw new ErroApi(
       corpo?.erro?.mensagem ?? 'Algo deu errado. Tente novamente em instantes.',
       resposta.status,

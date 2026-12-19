@@ -1,11 +1,15 @@
 // Service Worker - Barber App
-const CACHE_NAME = 'barber-app-v4'
+// v8: limpa o cache anterior (imagens otimizadas com variantes
+// responsivas e URLs na versão anti-cache v3).
+const CACHE_NAME = 'barber-app-v10'
 
 const ESSENTIAL_ASSETS = [
   '/',
   '/index.html',
   '/manifest.json',
-  '/assets/images/logos/logo.png'
+  // Só o ícone leve entra no precache; os 512 são buscados pelo
+  // sistema quando o PWA é instalado, sem pesar a primeira visita.
+  '/favicon/icon-192.png?v=3'
 ]
 
 self.addEventListener('install', (event) => {
@@ -31,15 +35,24 @@ self.addEventListener('fetch', (event) => {
   const { request } = event
   if (request.method !== 'GET' || !request.url.startsWith('http')) return
 
-  // Nunca cachear respostas da API (dados autenticados e sempre atuais)
-  if (new URL(request.url).pathname.startsWith('/api/')) return
+  const url = new URL(request.url)
+  // Nunca cachear API, outra origem nem arquivo fora da lista:
+  // Cache Storage sem limite guardando foto/fonte externa só
+  // enche o aparelho e pode prender resposta velha.
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return
+  const caminhoCacheavel =
+    request.mode === 'navigate' ||
+    url.pathname === '/manifest.json' ||
+    url.pathname.startsWith('/assets/') ||
+    url.pathname.startsWith('/favicon/')
+  if (!caminhoCacheavel) return
 
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
         .then((response) => {
           const copy = response.clone()
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy))
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {})
           return response
         })
         .catch(() => caches.match(request).then((r) => r || caches.match('/index.html')))
@@ -53,7 +66,7 @@ self.addEventListener('fetch', (event) => {
         fetch(request)
           .then((response) => {
             if (response.status === 200) {
-              caches.open(CACHE_NAME).then((cache) => cache.put(request, response))
+              caches.open(CACHE_NAME).then((cache) => cache.put(request, response)).catch(() => {})
             }
           })
           .catch(() => {})
@@ -62,7 +75,7 @@ self.addEventListener('fetch', (event) => {
       return fetch(request).then((response) => {
         if (response.status === 200) {
           const copy = response.clone()
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy))
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {})
         }
         return response
       })
@@ -85,35 +98,45 @@ self.addEventListener('message', (event) => {
 // Notificações push (Web Push) do administrador
 // ---------------------------------------------------------------------
 
-const ICONE_PADRAO = '/assets/images/logos/logo.png'
+const ICONE_PADRAO = '/favicon/icon-192.png?v=3'
 
 self.addEventListener('push', (event) => {
   let dados = {}
   try {
     dados = event.data ? event.data.json() : {}
   } catch {
-    dados = { corpo: event.data ? event.data.text() : '' }
+    dados = { body: event.data ? event.data.text() : '' }
   }
 
-  const titulo = dados.titulo || 'Agenda Jhoninha'
+  const titulo = dados.title || 'Agenda Jhoninha'
   const opcoes = {
-    body: dados.corpo || 'Você tem uma novidade na agenda.',
-    icon: dados.icone || ICONE_PADRAO,
+    body: dados.body || 'Você tem uma novidade na agenda.',
+    icon: dados.icon || ICONE_PADRAO,
     badge: dados.badge || ICONE_PADRAO,
     tag: dados.tag || 'agenda-jhoninha',
     renotify: true,
     vibrate: [80, 40, 80],
+    requireInteraction: dados.requireInteraction || false,
     data: {
-      // Só destinos internos são aceitos (sem open redirect).
       url: typeof dados.url === 'string' && dados.url.startsWith('/#/')
         ? dados.url
         : '/#/agendamentos',
       agendamentoId: dados.agendamentoId,
       evento: dados.evento,
+      tipo: dados.tipo,
     },
   }
 
-  event.waitUntil(self.registration.showNotification(titulo, opcoes))
+  event.waitUntil(
+    Promise.all([
+      self.registration.showNotification(titulo, opcoes),
+      self.clients
+        .matchAll({ type: 'window', includeUncontrolled: true })
+        .then((abas) =>
+          abas.forEach((aba) => aba.postMessage({ tipo: 'nova-notificacao' })),
+        ),
+    ]),
+  )
 })
 
 self.addEventListener('notificationclick', (event) => {

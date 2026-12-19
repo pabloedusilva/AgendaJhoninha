@@ -4,6 +4,7 @@
  */
 import { z } from 'zod'
 import { dataValida } from '../utilitarios/datas.js'
+import { normalizarImagemServico } from '../modulos/catalogo/imagens-servicos.js'
 
 export const uuid = z.string().uuid('Identificador inválido.')
 
@@ -23,14 +24,34 @@ export const telefone = z
 export const esquemaLogin = z.object({
   usuario: z.string().trim().min(1, 'Informe o usuário.').max(60),
   senha: z.string().min(1, 'Informe a senha.').max(200),
+  // "Salvar entrada / manter conectado": sessão persistente em
+  // cookie httpOnly. A senha nunca é salva no navegador.
+  manterConectado: z.boolean().default(false),
 })
 
 export const esquemaTrocarSenha = z.object({
-  senhaAtual: z.string().min(1).max(200),
+  senhaAtual: z.string().min(1, 'Informe a senha atual.').max(200),
   novaSenha: z
     .string()
     .min(10, 'A nova senha deve ter pelo menos 10 caracteres.')
-    .max(200),
+    // 72 é o limite real do bcrypt: acima disso o restante seria
+    // ignorado silenciosamente na comparação.
+    .max(72, 'A nova senha deve ter no máximo 72 caracteres.')
+    .regex(/[A-Za-z]/, 'A nova senha deve ter pelo menos uma letra.')
+    .regex(/\d/, 'A nova senha deve ter pelo menos um número.'),
+})
+
+export const esquemaTrocarUsuario = z.object({
+  novoUsuario: z
+    .string()
+    .trim()
+    .min(3, 'O nome de usuário deve ter pelo menos 3 caracteres.')
+    .max(30, 'O nome de usuário deve ter no máximo 30 caracteres.')
+    .regex(
+      /^[A-Za-z0-9._-]+$/,
+      'Use apenas letras, números, ponto, hífen ou sublinhado no nome de usuário.',
+    ),
+  senhaAtual: z.string().min(1, 'Informe a senha atual para confirmar.').max(200),
 })
 
 export const esquemaNovoAgendamento = z.object({
@@ -48,7 +69,23 @@ export const esquemaCancelarCliente = z.object({ telefone })
 export const esquemaBarbeiro = z.object({
   nome: z.string().trim().min(2).max(120),
   especialidade: z.string().trim().max(80).optional(),
-  fotoUrl: z.string().url().max(500).optional(),
+  // URL externa é só compatibilidade com cadastro antigo: o fluxo
+  // atual envia o arquivo do aparelho. null significa "sem imagem"
+  // e limpa foto enviada e URL antiga na mesma atualização.
+  fotoUrl: z
+    .string()
+    .url()
+    .max(500)
+    .refine((valor) => {
+      try {
+        const url = new URL(valor)
+        return (url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password
+      } catch {
+        return false
+      }
+    }, 'Endereço de foto inválido.')
+    .nullable()
+    .optional(),
   ordem: z.number().int().min(0).max(999).optional(),
 })
 
@@ -61,7 +98,19 @@ export const esquemaServico = z.object({
   descricao: z.string().trim().max(500).optional(),
   precoCentavos: z.number().int().min(0).max(1_000_000),
   duracaoMinutos: z.number().int().min(5).max(480),
-  imagemUrl: z.string().max(500).optional(),
+  // Só imagens da galeria oficial do modal da dashboard: nenhuma
+  // URL externa ou arbitrária é aceita nem gravada no banco.
+  imagemUrl: z
+    .string()
+    .transform((valor, contexto) => {
+      const canonico = normalizarImagemServico(valor)
+      if (!canonico) {
+        contexto.addIssue({ code: 'custom', message: 'Escolha uma imagem da galeria de serviços.' })
+        return z.NEVER
+      }
+      return canonico
+    })
+    .optional(),
   ordem: z.number().int().min(0).max(999).optional(),
 })
 
@@ -109,15 +158,22 @@ export const esquemaStatus = z.object({
 })
 
 // --- Notificações push --------------------------------------------------
-// Endpoint do serviço de push: sempre HTTPS, sem credenciais na URL e
-// com tamanho limitado. As chaves são base64url geradas pelo navegador.
+// Endpoint do serviço de push: HTTPS, sem credenciais e somente
+// nos serviços conhecidos dos navegadores. Aceitar qualquer host
+// transformaria a API em cliente POST arbitrário (SSRF) com VAPID.
+const HOSTS_PUSH_PERMITIDOS = [
+  'fcm.googleapis.com',
+  'updates.push.services.mozilla.com',
+  'web.push.apple.com',
+]
+const SUFIXOS_PUSH_PERMITIDOS = ['.notify.windows.com', '.push.microsoft.com']
 const endpointPush = z
   .string()
   .max(2048, 'Inscrição de notificação inválida.')
   .refine((valor) => {
     try {
       const url = new URL(valor)
-      return url.protocol === 'https:' && !url.username && !url.password
+      return url.protocol === 'https:' && !url.username && !url.password && (HOSTS_PUSH_PERMITIDOS.includes(url.hostname) || SUFIXOS_PUSH_PERMITIDOS.some((sufixo) => url.hostname.endsWith(sufixo)))
     } catch {
       return false
     }

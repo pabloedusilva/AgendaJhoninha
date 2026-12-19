@@ -1,10 +1,13 @@
 {
-  "name": "jhoninha-do-corte-agendamentos",
+  "name": "agendajhoninha-app-frontend",
+  "description": "AgendaJhoninha - App - Frontend",
   "version": "1.0.0",
   "private": true,
   "type": "module",
   "scripts": {
+    "predev": "node ../imagens/gerar-icones-pwa.mjs",
     "dev": "vite",
+    "prebuild": "node ../imagens/gerar-icones-pwa.mjs",
     "build": "tsc && vite build",
     "preview": "vite preview"
   },
@@ -22,8 +25,12 @@
     "@vitejs/plugin-react": "^4.3.3",
     "autoprefixer": "^10.4.20",
     "postcss": "^8.4.49",
+    "sharp": "^0.35.6",
     "tailwindcss": "^3.4.15",
     "typescript": "^5.6.3",
     "vite": "^5.4.8"
+  },
+  "engines": {
+    "node": ">=22.9 <23"
   }
 }

@@ -1,14 +1,12 @@
 import { useState, useEffect } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { Eye, EyeOff, Lock, User, Edit3, Save } from 'lucide-react'
 import { useNotification } from '../../contexts/NotificationContext'
 import { useAuth } from '../../app/providers/AuthProvider'
-import { mensagemDeErro, trocarSenha } from '../../lib/api'
+import { mensagemDeErro, trocarSenha, trocarUsuario } from '../../lib/api'
 
 export default function Account() {
   const { showSuccess, showError } = useNotification()
-  const { administrador, encerrarSessaoLocal } = useAuth()
-  const navigate = useNavigate()
+  const { administrador, atualizarAdministrador } = useAuth()
 
   const [isEditingPassword, setIsEditingPassword] = useState(false)
   const [showNewPassword, setShowNewPassword] = useState(false)
@@ -18,12 +16,62 @@ export default function Account() {
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
 
+  const [isEditingUsername, setIsEditingUsername] = useState(false)
+  const [newUsername, setNewUsername] = useState('')
+  const [usernamePassword, setUsernamePassword] = useState('')
+  const [isSavingUsername, setIsSavingUsername] = useState(false)
+
   const [isSaving, setIsSaving] = useState(false)
   const [message, setMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null)
 
   useEffect(() => {
-    document.title = 'Agenda Jhoninha | Minha Conta'
+    document.title = 'AgendaJhoninha - Dashboard'
   }, [])
+
+  const handleUsernameEdit = () => {
+    setNewUsername(administrador?.usuario ?? '')
+    setUsernamePassword('')
+    setIsEditingUsername(true)
+    setMessage(null)
+  }
+
+  const handleUsernameSave = async () => {
+    const usuario = newUsername.trim()
+    if (!usuario || !usernamePassword) {
+      showError('Campos incompletos', 'Informe o novo usuário e sua senha atual')
+      return
+    }
+    if (!/^[A-Za-z0-9._-]{3,30}$/.test(usuario)) {
+      showError(
+        'Usuário inválido',
+        'Use de 3 a 30 caracteres: letras, números, ponto, hífen ou sublinhado'
+      )
+      return
+    }
+    setIsSavingUsername(true)
+    try {
+      const sessao = await trocarUsuario(usuario, usernamePassword)
+      atualizarAdministrador(sessao.administrador)
+      setIsEditingUsername(false)
+      setUsernamePassword('')
+      showSuccess(
+        'Usuário atualizado!',
+        'Você continua conectado neste aparelho. As outras sessões foram encerradas.'
+      )
+    } catch (error) {
+      // Senha errada ou usuário em uso: só mostra o erro, sem deslogar.
+      showError('Erro ao atualizar', mensagemDeErro(error))
+    } finally {
+      setIsSavingUsername(false)
+    }
+  }
+
+  const handleUsernameCancel = () => {
+    setNewUsername('')
+    setUsernamePassword('')
+    setIsEditingUsername(false)
+    setMessage(null)
+  }
 
   const handlePasswordEdit = () => {
     setCurrentPassword('')
@@ -44,22 +92,32 @@ export default function Account() {
       return
     }
 
-    if (newPassword.length < 10) {
-      showError('Senha muito curta', 'A nova senha deve ter no mínimo 10 caracteres')
+    if (newPassword.length < 10 || !/[A-Za-z]/.test(newPassword) || !/\d/.test(newPassword)) {
+      showError(
+        'Senha fraca',
+        'A nova senha deve ter pelo menos 10 caracteres, com letra e número'
+      )
+      return
+    }
+
+    if (newPassword === currentPassword) {
+      showError('Senha igual', 'A nova senha deve ser diferente da senha atual')
       return
     }
 
     setIsSaving(true)
 
     try {
-      await trocarSenha(currentPassword, newPassword)
+      const sessao = await trocarSenha(currentPassword, newPassword)
+      atualizarAdministrador(sessao.administrador)
+      setIsEditingPassword(false)
+      setCurrentPassword('')
+      setNewPassword('')
+      setConfirmPassword('')
       showSuccess(
         'Senha atualizada!',
-        'Por segurança, todas as sessões foram encerradas. Entre novamente.'
+        'Você continua conectado neste aparelho. As outras sessões foram encerradas.'
       )
-      // O backend encerra as sessões ao trocar a senha.
-      encerrarSessaoLocal()
-      navigate('/login', { replace: true })
     } catch (error) {
       showError('Erro ao atualizar', mensagemDeErro(error))
     } finally {
@@ -102,7 +160,7 @@ export default function Account() {
       )}
 
       <div className="grid gap-6 animate-fade-in-delayed">
-        {/* Nome de Usuário (somente leitura: a API não permite trocar) */}
+        {/* Nome de Usuário */}
         <div className="card">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-3">
@@ -114,18 +172,84 @@ export default function Account() {
                 <p className="text-xs text-text-dim">Usado para fazer login</p>
               </div>
             </div>
+
+            {!isEditingUsername && (
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleUsernameEdit}
+                  className="flex items-center gap-2 px-4 py-2 rounded-full text-gold hover:bg-gold/10 transition-all hover:-translate-y-px"
+                >
+                  <Edit3 className="w-4 h-4" />
+                  <span className="text-sm font-medium">Editar</span>
+                </button>
+              </div>
+            )}
           </div>
 
-          <div className="relative">
-            <input
-              type="text"
-              value={administrador?.usuario ?? ''}
-              readOnly
-              className="w-full px-4 py-3 bg-surface border border-border rounded-2xl text-text focus:outline-none cursor-default"
-            />
-          </div>
-          {administrador?.nome && (
-            <p className="text-xs text-text-dim mt-2">{administrador.nome}</p>
+          {isEditingUsername ? (
+            <div className="grid gap-4">
+              <div className="relative">
+                <label className="block text-sm font-medium text-text mb-2">Novo Nome de Usuário</label>
+                <input
+                  type="text"
+                  value={newUsername}
+                  onChange={(e) => setNewUsername(e.target.value)}
+                  placeholder="Letras, números, ponto, hífen ou sublinhado"
+                  autoComplete="username"
+                  className="w-full px-4 py-3 bg-surface border border-border rounded-2xl text-text placeholder:text-muted focus:outline-none focus:border-gold transition-colors"
+                  autoFocus
+                />
+              </div>
+
+              <div className="relative">
+                <label className="block text-sm font-medium text-text mb-2">Senha Atual</label>
+                <input
+                  type="password"
+                  value={usernamePassword}
+                  onChange={(e) => setUsernamePassword(e.target.value)}
+                  placeholder="Digite sua senha atual para confirmar"
+                  autoComplete="current-password"
+                  className="w-full px-4 py-3 bg-surface border border-border rounded-2xl text-text placeholder:text-muted focus:outline-none focus:border-gold transition-colors"
+                />
+              </div>
+
+              <div className="flex gap-3">
+                <button
+                  onClick={handleUsernameSave}
+                  disabled={isSavingUsername}
+                  className="btn btn-primary flex-1"
+                >
+                  {isSavingUsername ? (
+                    <>
+                      <div className="w-4 h-4 border-2 border-[#1b1408] border-t-transparent rounded-full animate-spin" />
+                      <span>Salvando...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Save className="w-4 h-4" />
+                      <span>Salvar</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  onClick={handleUsernameCancel}
+                  disabled={isSavingUsername}
+                  className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-full border border-red-500/30 text-red-400 font-semibold hover:border-red-500/50 hover:bg-red-500/5 transition-all hover:-translate-y-px disabled:opacity-50"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="relative">
+              <input
+                type="text"
+                value={administrador?.usuario ?? ''}
+                readOnly
+                className="w-full px-4 py-3 bg-surface border border-border rounded-2xl text-text focus:outline-none cursor-default"
+              />
+            </div>
           )}
         </div>
 
@@ -177,7 +301,7 @@ export default function Account() {
                   type={showNewPassword ? 'text' : 'password'}
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Mínimo de 10 caracteres"
+                  placeholder="Mínimo de 10 caracteres, com letra e número"
                   className="w-full px-4 py-3 pr-12 bg-surface border border-border rounded-2xl text-text placeholder:text-muted focus:outline-none focus:border-gold transition-colors"
                 />
                 <button
@@ -260,7 +384,8 @@ export default function Account() {
             <div className="text-sm text-blue-400">
               <p className="font-medium mb-1">Dicas de Segurança</p>
               <ul className="space-y-1 text-blue-400/80">
-                <li>• Use uma senha forte, com pelo menos 10 caracteres</li>
+                <li>• Use uma senha forte, com pelo menos 10 caracteres, letra e número</li>
+                <li>• Ao trocar a senha ou o usuário, você continua conectado aqui e as outras sessões são encerradas</li>
                 <li>• Nunca compartilhe suas credenciais com terceiros</li>
                 <li>• Altere sua senha regularmente</li>
               </ul>
