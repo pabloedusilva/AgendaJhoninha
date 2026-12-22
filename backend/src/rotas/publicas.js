@@ -34,12 +34,13 @@ import { z } from 'zod'
 
 export const rotasPublicas = Router()
 
-// Catálogo público muda raramente: navegador/CDN podem reutilizar a
-// resposta por 30s (e servir a anterior por mais 60s enquanto
-// revalidam), tirando carga repetida da API e do banco. O ETag do
-// Express continua valendo para revalidação barata (304).
-function cachePublico(resposta, segundos = 30) {
-  resposta.set('Cache-Control', `public, max-age=${segundos}, stale-while-revalidate=60`)
+// Catálogo público sempre revalida antes de reutilizar a cópia.
+// Assim, nome, preço, serviço ou foto alterados no painel aparecem
+// na próxima abertura; se nada mudou, o ETag permite responder 304
+// sem baixar o corpo de novo. O cache curto com coalescência fica
+// só no servidor e é invalidado imediatamente em toda escrita.
+function cachePublico(resposta) {
+  resposta.set('Cache-Control', 'public, max-age=0, must-revalidate')
 }
 
 rotasPublicas.get(
@@ -113,9 +114,10 @@ rotasPublicas.get(
   limiteLeituraPublica,
   assincrono(async (requisicao, resposta) => {
     const consulta = esquemaDisponibilidade.parse(requisicao.query)
-    // Grade muda com agendamentos: cache curtíssimo, só para absorver
-    // rajadas idênticas; a criação sempre valida no banco.
-    cachePublico(resposta, 5)
+    // Horário ocupado precisa sumir imediatamente: navegador e
+    // intermediários não guardam a grade. No servidor, a coalescência
+    // de poucos segundos absorve rajadas e toda escrita invalida.
+    resposta.set('Cache-Control', 'no-store')
     resposta.json(await horariosDoDia(consulta))
   }),
 )

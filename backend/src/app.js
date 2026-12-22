@@ -8,6 +8,7 @@ import { cabecalhosSeguranca, corsConfigurado, limiteGlobal } from './middleware
 import { rotasPublicas } from './rotas/publicas.js'
 import { rotasAdmin } from './rotas/admin.js'
 import { registrarRotasSaude } from './rotas/saude.js'
+import { naoGuardarResposta, registrarTempoResposta } from './middlewares/desempenho.js'
 import { ambiente } from './config/ambiente.js'
 
 export function criarApp() {
@@ -19,7 +20,9 @@ export function criarApp() {
   // qualquer cliente é ignorado.
   app.set('trust proxy', ambiente.confiarProxy ? 1 : false)
 
+  app.use(registrarTempoResposta)
   app.use(cabecalhosSeguranca)
+  app.use(naoGuardarResposta)
   app.use(corsConfigurado)
   app.use(express.json({ limit: '64kb' }))
   app.use(limiteGlobal)
