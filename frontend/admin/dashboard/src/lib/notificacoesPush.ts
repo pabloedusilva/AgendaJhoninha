@@ -68,7 +68,7 @@ let registroPromise: Promise<ServiceWorkerRegistration> | null = null
 
 function registrarServiceWorker(): Promise<ServiceWorkerRegistration> {
   if (!registroPromise) {
-    registroPromise = navigator.serviceWorker.register('/sw.js')
+    registroPromise = navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })
   }
   return registroPromise
 }
