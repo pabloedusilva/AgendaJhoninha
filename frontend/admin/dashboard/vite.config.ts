@@ -102,6 +102,20 @@ export default defineConfig(({ mode }) => {
   build: {
     outDir: 'dist',
     sourcemap: false,
+    // Chunks preguiçosos ficam numa pasta própria com hash. Isso
+    // permite cache imutável no Render sem alcançar imagens de
+    // nome fixo em /assets/images/*.
+    rollupOptions: {
+      output: {
+        entryFileNames: 'assets/index-[hash].js',
+        chunkFileNames: 'assets/chunks/[name]-[hash].js',
+        assetFileNames: 'assets/[name]-[hash][extname]',
+        manualChunks: {
+          react: ['react', 'react-dom'],
+          roteador: ['react-router-dom'],
+        },
+      },
+    },
   },
   }
 })

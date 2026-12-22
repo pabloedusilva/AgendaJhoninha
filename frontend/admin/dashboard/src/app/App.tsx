@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { Routes, Route, Navigate, useNavigate } from 'react-router-dom'
 import DashboardLayout from './layout/DashboardLayout'
 import RequireAuth from './routes/guards/RequireAuth'
@@ -8,18 +8,19 @@ import AuthLayout from '@auth/layout/AuthLayout'
 import Login from '@auth/pages/Login'
 import Logout from '@auth/pages/Logout'
 
-// Dashboard Pages
-import DashboardHome from '@barber/pages/dashboard/Home'
-import BookingsList from '@barber/pages/schedule/BookingsList'
-import BookingDetails from '@barber/pages/schedule/BookingDetails'
-import History from '@barber/pages/schedule/History'
-import ServicesList from '@barber/pages/services/ListServices'
-import ProfessionalsList from '@barber/pages/settings/Staff'
-import WorkingHoursSettings from '@barber/pages/settings/WorkingHours'
-import BarbershopSettings from '@barber/pages/settings/Profile'
-import AccountSettings from '@barber/pages/settings/Account'
-import NotFoundPage from '@barber/pages/NotFoundPage'
-import OfflinePage from '@barber/pages/offline/OfflinePage'
+// Páginas internas sob demanda: login e estrutura abrem primeiro;
+// cada área da dashboard baixa seu pacote só quando é acessada.
+const DashboardHome = lazy(() => import('@barber/pages/dashboard/Home'))
+const BookingsList = lazy(() => import('@barber/pages/schedule/BookingsList'))
+const BookingDetails = lazy(() => import('@barber/pages/schedule/BookingDetails'))
+const History = lazy(() => import('@barber/pages/schedule/History'))
+const ServicesList = lazy(() => import('@barber/pages/services/ListServices'))
+const ProfessionalsList = lazy(() => import('@barber/pages/settings/Staff'))
+const WorkingHoursSettings = lazy(() => import('@barber/pages/settings/WorkingHours'))
+const BarbershopSettings = lazy(() => import('@barber/pages/settings/Profile'))
+const AccountSettings = lazy(() => import('@barber/pages/settings/Account'))
+const NotFoundPage = lazy(() => import('@barber/pages/NotFoundPage'))
+const OfflinePage = lazy(() => import('@barber/pages/offline/OfflinePage'))
 
 export default function App() {
   const navigate = useNavigate()
@@ -43,7 +44,7 @@ export default function App() {
   }, [navigate])
 
   return (
-    <>
+    <Suspense fallback={null}>
       <Routes>
         {/* Auth Routes */}
         <Route path="login" element={<AuthLayout />}>
@@ -94,6 +95,6 @@ export default function App() {
         {/* 404 - Not Found */}
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
-    </>
+    </Suspense>
   )
 }
