@@ -143,14 +143,23 @@ services:
       # que também casaria com /assets/images/*.
       - path: /assets/images/*
         name: Cache-Control
-        value: public, max-age=86400, stale-while-revalidate=604800
+        value: public, max-age=604800, stale-while-revalidate=604800
       - path: /favicon/*
         name: Cache-Control
-        value: public, max-age=86400, stale-while-revalidate=604800
+        value: public, max-age=604800, stale-while-revalidate=604800
       - path: /assets/index-*.js
         name: Cache-Control
         value: public, max-age=31536000, immutable
       - path: /assets/index-*.css
+        name: Cache-Control
+        value: public, max-age=31536000, immutable
+      # Chunks preguiçosos também carregam hash no nome: uma versão
+      # nova gera outro arquivo, então podem ficar guardados sem
+      # risco de mostrar código antigo depois do deploy.
+      - path: /assets/chunks/*.js
+        name: Cache-Control
+        value: public, max-age=31536000, immutable
+      - path: /assets/chunks/*.css
         name: Cache-Control
         value: public, max-age=31536000, immutable
 
@@ -257,13 +266,22 @@ services:
       # que também casaria com /assets/images/*.
       - path: /assets/images/*
         name: Cache-Control
-        value: public, max-age=86400, stale-while-revalidate=604800
+        value: public, max-age=604800, stale-while-revalidate=604800
       - path: /favicon/*
         name: Cache-Control
-        value: public, max-age=86400, stale-while-revalidate=604800
+        value: public, max-age=604800, stale-while-revalidate=604800
       - path: /assets/index-*.js
         name: Cache-Control
         value: public, max-age=31536000, immutable
       - path: /assets/index-*.css
+        name: Cache-Control
+        value: public, max-age=31536000, immutable
+      # Chunks preguiçosos também carregam hash no nome: uma versão
+      # nova gera outro arquivo, então podem ficar guardados sem
+      # risco de mostrar código antigo depois do deploy.
+      - path: /assets/chunks/*.js
+        name: Cache-Control
+        value: public, max-age=31536000, immutable
+      - path: /assets/chunks/*.css
         name: Cache-Control
         value: public, max-age=31536000, immutable
