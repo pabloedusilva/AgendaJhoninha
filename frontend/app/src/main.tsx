@@ -4,10 +4,11 @@ import { HashRouter } from 'react-router-dom'
 import App from './App'
 import { TelaCarregamento } from './components/TelaCarregamento'
 import './index.css'
-import { pushSuportado, registrarServiceWorker } from './servicos/notificacoesPush'
+import { registrarServiceWorker } from './servicos/notificacoesPush'
 
-// Service worker das notificações push (registrar não pede permissão).
-if (pushSuportado()) {
+// Service worker do cache da estrutura e das notificações push.
+// Registrar não pede permissão e funciona mesmo sem PushManager.
+if ('serviceWorker' in navigator) {
   registrarServiceWorker().catch(() => {})
 }
 
