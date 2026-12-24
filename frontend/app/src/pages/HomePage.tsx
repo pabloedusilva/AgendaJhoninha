@@ -3,7 +3,8 @@ import Card from '@components/ui/Card'
 import Button from '@components/ui/Button'
 import { useEffect, useState } from 'react'
 import UserInfoModal from '@components/UserInfoModal'
-import { buscarAgendamentos, buscarLoja, invalidarCacheLoja, type Loja } from '@/servicos/api'
+import AvisoModal from '@compartilhado/AvisoModal'
+import { buscarAgendamentos, buscarAvisos, buscarLoja, invalidarCacheLoja, type AvisoCliente, type Loja } from '@/servicos/api'
 import ImagemOtimizada from '../components/ui/ImagemOtimizada'
 import { LOGO, LOGO_SRCSET } from '@imagens/catalogo'
 
@@ -31,13 +32,17 @@ export default function HomePage() {
  const [loja, setLoja] = useState<Loja | null>(null)
  const [erroLoja, setErroLoja] = useState<string | null>(null)
  const [tentativaLoja, setTentativaLoja] = useState(0)
+ const [identificado, setIdentificado] = useState(false)
+ const [avisos, setAvisos] = useState<AvisoCliente[]>([])
+ const [indiceAviso, setIndiceAviso] = useState(0)
 
  useEffect(() => {
  const name = localStorage.getItem('clientName')
  const phone = localStorage.getItem('clientPhone')
  setClientName(name)
+ setIdentificado(Boolean(name && phone && phone.replace(/\D/g, '').length >= 10))
  // If no name stored, prompt immediately on page load
- if (!name) {
+ if (!name || !phone) {
  setModalOpen(true)
  }
 
@@ -66,6 +71,23 @@ export default function HomePage() {
  }, 900)
  }
  } catch {}
+ }, [])
+
+ // Avisos vigentes: busca já na abertura, mas o modal só aparece
+ // depois da identificação (nome e celular). Na mesma sessão, um
+ // aviso já fechado não volta ao navegar; editado, ele reaparece
+ // porque a chave inclui a data da última atualização.
+ useEffect(() => {
+ let ativo = true
+ buscarAvisos()
+ .then((vigentes) => {
+ if (!ativo) return
+ let vistos: string[] = []
+ try { vistos = JSON.parse(sessionStorage.getItem('avisosVistos') ?? '[]') } catch {}
+ setAvisos(vigentes.filter((aviso) => !vistos.includes(`${aviso.id}:${aviso.atualizadoEm}`)))
+ })
+ .catch(() => setAvisos([]))
+ return () => { ativo = false }
  }, [])
 
  // Dados da loja (contatos, aberta/fechada e horários) vindos da API
@@ -372,13 +394,41 @@ export default function HomePage() {
  }}
  onSubmit={(name) => {
  setClientName(name)
+ setIdentificado(true)
  setModalOpen(false)
- if (pendingNavigation) {
+ // Com aviso vigente, ele aparece antes de seguir para a tela
+ // pedida; sem aviso, a navegação acontece na hora.
+ if (pendingNavigation && avisos.length === 0) {
  navigate(pendingNavigation)
  setPendingNavigation(null)
  }
  }}
  />
+
+ {identificado && !modalOpen && avisos[indiceAviso] && (
+ <AvisoModal
+ aviso={avisos[indiceAviso]}
+ posicao={indiceAviso + 1}
+ total={avisos.length}
+ onFechar={() => {
+ const atual = avisos[indiceAviso]
+ try {
+ const vistos = JSON.parse(sessionStorage.getItem('avisosVistos') ?? '[]') as string[]
+ sessionStorage.setItem('avisosVistos', JSON.stringify([...new Set([...vistos, `${atual.id}:${atual.atualizadoEm}`])]))
+ } catch {}
+ if (indiceAviso + 1 < avisos.length) {
+ setIndiceAviso(indiceAviso + 1)
+ } else {
+ setAvisos([])
+ setIndiceAviso(0)
+ if (pendingNavigation) {
+ navigate(pendingNavigation)
+ setPendingNavigation(null)
+ }
+ }
+ }}
+ />
+ )}
  </div>
  )
 }

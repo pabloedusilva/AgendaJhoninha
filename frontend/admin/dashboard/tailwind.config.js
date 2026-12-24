@@ -3,6 +3,7 @@ export default {
     "./index.html",
     "./src/**/*.{js,ts,jsx,tsx}",
     "../auth/**/*.{js,ts,jsx,tsx}",
+    "../../compartilhado/**/*.{js,ts,jsx,tsx}",
   ],
   theme: {
     extend: {

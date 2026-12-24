@@ -8,6 +8,7 @@ import { assincrono } from '../middlewares/erros.js'
 import { limiteAgendamento, limiteLeituraPublica, limiteInscricaoPush, limiteTelefoneCliente } from '../middlewares/seguranca.js'
 import { listarBarbeiros, listarServicos, resumoPublico } from '../modulos/catalogo/catalogo.servico.js'
 import { buscarFotoBarbeiro } from '../modulos/catalogo/foto-barbeiro.js'
+import { listarAvisosVigentes } from '../modulos/avisos/avisos.servico.js'
 import { horariosDoDia } from '../modulos/disponibilidade/disponibilidade.servico.js'
 import {
   cancelarAgendamentoDoCliente,
@@ -49,6 +50,17 @@ rotasPublicas.get(
   assincrono(async (_requisicao, resposta) => {
     cachePublico(resposta)
     resposta.json(await resumoPublico())
+  }),
+)
+
+// Avisos vigentes do dia: revalidam como o catálogo, para aviso
+// novo ou desativado no painel aparecer na próxima abertura.
+rotasPublicas.get(
+  '/avisos',
+  limiteLeituraPublica,
+  assincrono(async (_requisicao, resposta) => {
+    cachePublico(resposta)
+    resposta.json({ avisos: await listarAvisosVigentes() })
   }),
 )
 

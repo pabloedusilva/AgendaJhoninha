@@ -211,3 +211,39 @@ export const esquemaRemoverPushCliente = z.object({
 export const esquemaRemoverPushAdmin = z.object({
   endpoint: endpointPush,
 })
+
+// --- Avisos aos clientes --------------------------------------------------
+// Título livre ou pré-moldado da dashboard; o servidor só confere
+// tamanho e coerência das datas locais escolhidas.
+
+export const esquemaAviso = z
+  .object({
+    titulo: z.string().trim().min(2, 'Informe o título do aviso.').max(80),
+    descricao: z.string().trim().min(2, 'Informe a descrição do aviso.').max(500),
+    modoExibicao: z.enum(['periodo', 'dias_especificos']),
+    dataInicio: dataLocal.nullable().optional(),
+    dataFim: dataLocal.nullable().optional(),
+    datasEspecificas: z.array(dataLocal).max(62).default([]),
+    ativo: z.boolean().default(true),
+  })
+  .superRefine((aviso, contexto) => {
+    if (aviso.modoExibicao === 'periodo') {
+      if (!aviso.dataInicio || !aviso.dataFim) {
+        contexto.addIssue({
+          code: 'custom',
+          message: 'Escolha o dia inicial e o dia final do aviso.',
+        })
+      } else if (aviso.dataFim < aviso.dataInicio) {
+        contexto.addIssue({
+          code: 'custom',
+          message: 'O dia final deve ser igual ou depois do dia inicial.',
+        })
+      }
+    }
+    if (aviso.modoExibicao === 'dias_especificos' && aviso.datasEspecificas.length === 0) {
+      contexto.addIssue({
+        code: 'custom',
+        message: 'Escolha pelo menos um dia para exibir o aviso.',
+      })
+    }
+  })

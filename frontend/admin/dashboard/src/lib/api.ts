@@ -164,6 +164,29 @@ export interface NotificacaoApi {
   criadoEm: string
 }
 
+export interface AvisoApi {
+  id: string
+  titulo: string
+  descricao: string
+  modoExibicao: 'periodo' | 'dias_especificos'
+  dataInicio: string | null
+  dataFim: string | null
+  datasEspecificas: string[]
+  ativo: boolean
+  criadoEm: string
+  atualizadoEm: string
+}
+
+export interface DadosAviso {
+  titulo: string
+  descricao: string
+  modoExibicao: 'periodo' | 'dias_especificos'
+  dataInicio: string | null
+  dataFim: string | null
+  datasEspecificas: string[]
+  ativo: boolean
+}
+
 export interface EstatisticasApi {
   hojeConfirmados: number
   hojeConcluidos: number
@@ -295,7 +318,7 @@ const cacheLeituras = new Map<string, { valor: unknown; expiraEm: number }>()
 const leiturasEmAndamento = new Map<string, Promise<unknown>>()
 
 function ttlDaLeitura(caminho: string): number {
-  if (/^\/api\/admin\/(barbeiros|servicos|perfil|bloqueios)(\/|\?|$)/.test(caminho)) return 30_000
+  if (/^\/api\/admin\/(barbeiros|servicos|perfil|bloqueios|avisos)(\/|\?|$)/.test(caminho)) return 30_000
   if (caminho.startsWith('/api/admin/estatisticas')) return 15_000
   return 0 // agendamentos/notificações: só coalescência, sem prazo
 }
@@ -696,6 +719,35 @@ export async function obterEstatisticas(): Promise<EstatisticasApi> {
     '/api/admin/estatisticas',
   )
   return estatisticas
+}
+
+// ---------------------------------------------------------------------------
+// Avisos aos clientes
+// ---------------------------------------------------------------------------
+
+export async function listarAvisos(): Promise<AvisoApi[]> {
+  const { avisos } = await requisicao<{ avisos: AvisoApi[] }>('/api/admin/avisos')
+  return avisos
+}
+
+export async function criarAviso(dados: DadosAviso): Promise<AvisoApi> {
+  const { aviso } = await requisicao<{ aviso: AvisoApi }>('/api/admin/avisos', {
+    metodo: 'POST',
+    corpo: dados,
+  })
+  return aviso
+}
+
+export async function atualizarAviso(id: string, dados: DadosAviso): Promise<AvisoApi> {
+  const { aviso } = await requisicao<{ aviso: AvisoApi }>(`/api/admin/avisos/${id}`, {
+    metodo: 'PATCH',
+    corpo: dados,
+  })
+  return aviso
+}
+
+export async function removerAviso(id: string): Promise<void> {
+  await requisicao<void>(`/api/admin/avisos/${id}`, { metodo: 'DELETE' })
 }
 
 // ---------------------------------------------------------------------------
