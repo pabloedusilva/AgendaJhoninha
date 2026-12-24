@@ -77,6 +77,7 @@ export default defineConfig(({ mode }) => {
       '@barber': path.resolve(__dirname, './src'),
       '@auth': path.resolve(__dirname, '../auth'),
       '@imagens': path.resolve(__dirname, '../../imagens'),
+      '@compartilhado': path.resolve(__dirname, '../../compartilhado'),
       'react': path.resolve(__dirname, 'node_modules/react'),
       'react-dom': path.resolve(__dirname, 'node_modules/react-dom'),
       'react-router-dom': path.resolve(__dirname, 'node_modules/react-router-dom'),
@@ -95,7 +96,8 @@ export default defineConfig(({ mode }) => {
         // Permite servir arquivos da raiz do frontend
         path.resolve(__dirname, '..'),
         // Catálogo da pasta global de imagens
-        path.resolve(__dirname, '../../imagens')
+        path.resolve(__dirname, '../../imagens'),
+        path.resolve(__dirname, '../../compartilhado')
       ]
     }
   },

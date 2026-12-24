@@ -81,6 +81,7 @@ export default defineConfig(({ mode }) => {
       '@utils': path.resolve(__dirname, './src/utils'),
       '@pages': path.resolve(__dirname, './src/pages'),
       '@imagens': path.resolve(__dirname, '../imagens'),
+      '@compartilhado': path.resolve(__dirname, '../compartilhado'),
     },
   },
   server: {
@@ -92,6 +93,7 @@ export default defineConfig(({ mode }) => {
         path.resolve(__dirname),
         // Catálogo da pasta global de imagens (um nível acima)
         path.resolve(__dirname, '../imagens'),
+        path.resolve(__dirname, '../compartilhado'),
       ],
     },
   },

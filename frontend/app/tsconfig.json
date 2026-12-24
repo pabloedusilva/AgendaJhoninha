@@ -25,9 +25,13 @@
       "@types/*": ["./src/types/*"],
       "@utils/*": ["./src/utils/*"],
       "@pages/*": ["./src/pages/*"],
-      "@imagens/*": ["../imagens/*"]
+      "@imagens/*": ["../imagens/*"],
+      "@compartilhado/*": ["../compartilhado/*"],
+      "react": ["./node_modules/@types/react"],
+      "react/jsx-runtime": ["./node_modules/@types/react/jsx-runtime"],
+      "react-dom": ["./node_modules/@types/react-dom"]
     }
   },
-  "include": ["src"],
+  "include": ["src", "../compartilhado"],
   "references": [{ "path": "./tsconfig.node.json" }]
 }
