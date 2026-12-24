@@ -53,6 +53,17 @@ const navItems: NavItem[] = [
     ),
   },
   {
+    label: 'Avisos',
+    path: '/avisos',
+    icon: (
+      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 3 2.5 20h19L12 3Z" />
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v5" />
+        <circle cx="12" cy="17" r="1" fill="currentColor" stroke="none" />
+      </svg>
+    ),
+  },
+  {
     label: 'Profissionais',
     path: '/profissionais',
     icon: (

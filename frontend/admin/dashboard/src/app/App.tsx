@@ -15,6 +15,7 @@ const BookingsList = lazy(() => import('@barber/pages/schedule/BookingsList'))
 const BookingDetails = lazy(() => import('@barber/pages/schedule/BookingDetails'))
 const History = lazy(() => import('@barber/pages/schedule/History'))
 const ServicesList = lazy(() => import('@barber/pages/services/ListServices'))
+const Avisos = lazy(() => import('@barber/pages/avisos/Avisos'))
 const ProfessionalsList = lazy(() => import('@barber/pages/settings/Staff'))
 const WorkingHoursSettings = lazy(() => import('@barber/pages/settings/WorkingHours'))
 const BarbershopSettings = lazy(() => import('@barber/pages/settings/Profile'))
@@ -68,6 +69,10 @@ export default function App() {
 
         <Route path="servicos" element={<RequireAuth><DashboardLayout /></RequireAuth>}>
           <Route index element={<ServicesList />} />
+        </Route>
+
+        <Route path="avisos" element={<RequireAuth><DashboardLayout /></RequireAuth>}>
+          <Route index element={<Avisos />} />
         </Route>
 
         <Route path="profissionais" element={<RequireAuth><DashboardLayout /></RequireAuth>}>
