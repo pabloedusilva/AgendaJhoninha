@@ -1,315 +1,460 @@
 #!/usr/bin/env node
 /**
- * Script de sincronização Supabase → Neon Tech
- * 
- * Executado automaticamente após cada backup bem-sucedido
- * Mantém o Neon atualizado como réplica/espelho do Supabase
+ * Executor temporário e seguro: cria somente public.avisos_clientes no Neon
+ * a partir da estrutura real do Supabase e insere apenas registros ausentes.
+ * Não apaga nem sobrescreve registros existentes/divergentes.
  */
-
 import pg from 'pg'
+
 const { Client } = pg
+const TABELA = 'avisos_clientes'
+const origemUrl = process.env.DATABASE_URL
+const destinoUrl = process.env.NEON_DATABASE_URL
 
-// Configuração via variáveis de ambiente (seguro)
-const config = {
-  supabase: process.env.DATABASE_URL,
-  neon: process.env.NEON_DATABASE_URL,
-  modoSincronizacao: process.env.SYNC_MODE || 'incremental', // 'incremental' ou 'full'
-}
-
-// Validação
-const obrigatorias = ['supabase', 'neon']
-const faltando = obrigatorias.filter(k => !config[k])
-if (faltando.length > 0) {
-  console.error(`ERRO: Variáveis obrigatórias faltando: ${faltando.join(', ')}`)
-  console.error('DATABASE_URL e NEON_DATABASE_URL devem estar configuradas')
+if (!origemUrl || !destinoUrl) {
+  console.error('ERRO: DATABASE_URL e NEON_DATABASE_URL são obrigatórias.')
   process.exit(1)
 }
 
-function log(msg) {
-  console.log(`[${new Date().toISOString()}] ${msg}`)
+const q = (identificador) => `"${String(identificador).replaceAll('"', '""')}"`
+const qualificado = (schema, nome) => `${q(schema)}.${q(nome)}`
+const literal = (valor) => `'${String(valor).replaceAll("'", "''")}'`
+
+async function tabelasPublicas(cliente) {
+  const { rows } = await cliente.query(`
+    SELECT c.relname AS nome
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+    ORDER BY c.relname
+  `)
+  return rows.map((r) => r.nome)
 }
 
-function erro(msg, error) {
-  console.error(`[${new Date().toISOString()}] ERRO: ${msg}`)
-  if (error) console.error(error)
-  process.exit(1)
-}
-
-async function sincronizarNeon() {
-  const clientSupabase = new Client({ connectionString: config.supabase })
-  const clientNeon = new Client({ connectionString: config.neon })
-  
-  try {
-    log('===== SINCRONIZAÇÃO SUPABASE → NEON =====')
-    log('')
-    
-    // 1. Conectar
-    log('1/5 - Conectando aos bancos...')
-    await clientSupabase.connect()
-    await clientNeon.connect()
-    log('     Conectado!')
-    
-    // 2. Verificar estrutura
-    log('2/5 - Verificando estrutura das tabelas...')
-    const tabelasSupabase = await clientSupabase.query(`
-      SELECT tablename 
-      FROM pg_tables 
-      WHERE schemaname = 'public'
-      ORDER BY tablename
-    `)
-    
-    const tabelasNeon = await clientNeon.query(`
-      SELECT tablename 
-      FROM pg_tables 
-      WHERE schemaname = 'public'
-      ORDER BY tablename
-    `)
-    
-    const tabelasSupabaseList = tabelasSupabase.rows.map(r => r.tablename)
-    const tabelasNeonList = tabelasNeon.rows.map(r => r.tablename)
-    
-    log(`     Supabase: ${tabelasSupabaseList.length} tabelas`)
-    log(`     Neon: ${tabelasNeonList.length} tabelas`)
-    
-    // 3. Criar tabelas faltantes no Neon
-    const tabelasFaltantes = tabelasSupabaseList.filter(t => !tabelasNeonList.includes(t))
-    
-    if (tabelasFaltantes.length > 0) {
-      log(`3/5 - Criando ${tabelasFaltantes.length} tabela(s) faltante(s) no Neon...`)
-      
-      for (const tabela of tabelasFaltantes) {
-        log(`     Criando: ${tabela}`)
-        
-        // Obter CREATE TABLE statement
-        const createTableResult = await clientSupabase.query(`
-          SELECT 
-            'CREATE TABLE IF NOT EXISTS ' || quote_ident(table_name) || ' (' ||
-            string_agg(
-              quote_ident(column_name) || ' ' || 
-              column_type || 
-              CASE WHEN is_nullable = 'NO' THEN ' NOT NULL' ELSE '' END ||
-              CASE WHEN column_default IS NOT NULL THEN ' DEFAULT ' || column_default ELSE '' END,
-              ', '
-            ) || 
-            ');' as create_statement
-          FROM (
-            SELECT 
-              c.table_name,
-              c.column_name,
-              c.is_nullable,
-              c.column_default,
-              CASE 
-                WHEN c.data_type = 'character varying' THEN 'VARCHAR(' || c.character_maximum_length || ')'
-                WHEN c.data_type = 'character' THEN 'CHAR(' || c.character_maximum_length || ')'
-                WHEN c.data_type = 'numeric' THEN 'NUMERIC(' || c.numeric_precision || ',' || c.numeric_scale || ')'
-                WHEN c.data_type = 'timestamp without time zone' THEN 'TIMESTAMP'
-                WHEN c.data_type = 'timestamp with time zone' THEN 'TIMESTAMPTZ'
-                WHEN c.data_type = 'USER-DEFINED' THEN c.udt_name
-                ELSE UPPER(c.data_type)
-              END as column_type
-            FROM information_schema.columns c
-            WHERE c.table_schema = 'public' 
-              AND c.table_name = $1
-            ORDER BY c.ordinal_position
-          ) cols
-          GROUP BY table_name
-        `, [tabela])
-        
-        if (createTableResult.rows.length > 0) {
-          await clientNeon.query(createTableResult.rows[0].create_statement)
-          log(`     ✓ ${tabela} criada`)
-        }
-      }
-    } else {
-      log('3/5 - Estrutura está atualizada (nenhuma tabela faltante)')
-    }
-    
-    // 4. Sincronizar dados
-    log('4/5 - Sincronizando dados...')
-    
-    let totalRegistros = 0
-    
-    // IMPORTANTE: Ordem de sincronização respeitando foreign keys
-    // 1. Tabelas sem dependências (tabelas pai)
-    // 2. Tabelas com foreign keys (tabelas filhas)
-    const ordemSincronizacao = [
-      // Sem dependências
-      '_migrations',
-      'administradores',
-      'barbeiros',
-      'clientes',
-      'servicos',
-      'configuracoes',
-      // Com foreign keys (dependem das anteriores)
-      'horarios_funcionamento',  // FK: barbeiro_id -> barbeiros
-      'bloqueios',               // FK: barbeiro_id -> barbeiros
-      'agendamentos',            // FK: barbeiro_id, cliente_id, servico_id
-      'notificacoes',            // FK: agendamento_id -> agendamentos
-      'inscricoes_push',         // FK: administrador_id, cliente_id
-      'sessoes_refresh',         // FK: administrador_id -> administradores
-    ]
-    
-    // Sincronizar apenas tabelas que existem em ambos os bancos
-    const tabelasParaSincronizar = ordemSincronizacao.filter(t => 
-      tabelasSupabaseList.includes(t) && tabelasNeonList.includes(t)
+async function contagens(cliente, tabelas) {
+  const resultado = {}
+  for (const tabela of tabelas) {
+    const { rows } = await cliente.query(
+      `SELECT count(*)::bigint AS total FROM ${qualificado('public', tabela)}`,
     )
-    
-    for (const tabela of tabelasParaSincronizar) {
-      try {
-        // Verificar se tabela existe no Neon
-        if (!tabelasNeonList.includes(tabela) && !tabelasFaltantes.includes(tabela)) {
-          log(`     ⚠ ${tabela}: pulando (não existe no Neon)`)
-          continue
-        }
-        
-        // Contar registros
-        const countSupabase = await clientSupabase.query(`SELECT COUNT(*) as total FROM "${tabela}"`)
-        const countNeon = await clientNeon.query(`SELECT COUNT(*) as total FROM "${tabela}"`)
-        
-        const totalSupabase = parseInt(countSupabase.rows[0].total)
-        const totalNeon = parseInt(countNeon.rows[0].total)
-        
-        if (totalSupabase === 0) {
-          log(`     ${tabela}: vazia`)
-          continue
-        }
-        
-        // Decidir estratégia baseado no modo
-        if (config.modoSincronizacao === 'full' || totalNeon === 0) {
-          // Sincronização completa (truncate + insert)
-          log(`     ${tabela}: sincronização completa (${totalSupabase} registros)`)
-          
-          await clientNeon.query(`TRUNCATE TABLE "${tabela}" CASCADE`)
-          
-          // Copiar todos os dados
-          const dados = await clientSupabase.query(`SELECT * FROM "${tabela}"`)
-          
-          if (dados.rows.length > 0) {
-            const colunas = Object.keys(dados.rows[0])
-            const colunasStr = colunas.map(c => `"${c}"`).join(', ')
-            
-            // Inserir em lotes
-            const loteSize = 100
-            for (let i = 0; i < dados.rows.length; i += loteSize) {
-              const lote = dados.rows.slice(i, i + loteSize)
-              
-              const values = []
-              const placeholders = []
-              let paramIndex = 1
-              
-              lote.forEach((row) => {
-                const rowPlaceholders = colunas.map(() => `$${paramIndex++}`)
-                placeholders.push(`(${rowPlaceholders.join(', ')})`)
-                colunas.forEach(col => values.push(row[col]))
-              })
-              
-              await clientNeon.query(
-                `INSERT INTO "${tabela}" (${colunasStr}) VALUES ${placeholders.join(', ')}`,
-                values
-              )
-            }
-            
-            totalRegistros += dados.rows.length
-            log(`     ✓ ${tabela}: ${dados.rows.length} registros sincronizados`)
-          }
-        } else {
-          // Sincronização incremental (apenas novos/modificados)
-          log(`     ${tabela}: verificando diferenças (Supabase: ${totalSupabase}, Neon: ${totalNeon})`)
-          
-          if (totalSupabase > totalNeon) {
-            const diff = totalSupabase - totalNeon
-            log(`     ${tabela}: ${diff} registro(s) novo(s) detectado(s)`)
-            
-            // Verificar se tabela tem coluna 'id'
-            const temId = await clientSupabase.query(`
-              SELECT column_name, data_type
-              FROM information_schema.columns 
-              WHERE table_name = $1 AND column_name = 'id'
-            `, [tabela])
-            
-            // Sincronizar apenas registros que não existem no Neon
-            let dados
-            if (temId.rows.length > 0) {
-              // Obter IDs que JÁ existem no Neon
-              const idsNeonResult = await clientNeon.query(`SELECT id FROM "${tabela}"`)
-              const idsNeon = idsNeonResult.rows.map(r => r.id)
-              
-              if (idsNeon.length === 0) {
-                // Neon vazio: copiar tudo
-                dados = await clientSupabase.query(`SELECT * FROM "${tabela}"`)
-              } else {
-                // Buscar do Supabase apenas IDs que NÃO existem no Neon
-                // Usar NOT IN com array de UUIDs
-                const placeholders = idsNeon.map((_, i) => `$${i + 1}`).join(', ')
-                dados = await clientSupabase.query(
-                  `SELECT * FROM "${tabela}" WHERE id NOT IN (${placeholders})`,
-                  idsNeon
-                )
-              }
-            } else {
-              // Tabela sem coluna 'id': usar outra estratégia
-              if (tabela === '_migrations') {
-                const nomesNeon = await clientNeon.query(`SELECT nome FROM "_migrations"`)
-                const nomesExistentes = nomesNeon.rows.map(r => r.nome)
-                const todosSupabase = await clientSupabase.query(`SELECT * FROM "_migrations"`)
-                dados = {
-                  rows: todosSupabase.rows.filter(r => !nomesExistentes.includes(r.nome))
-                }
-              } else {
-                // Outras tabelas sem ID: copiar todos
-                dados = await clientSupabase.query(`SELECT * FROM "${tabela}"`)
-              }
-            }
-            
-            if (dados.rows.length > 0) {
-              const colunas = Object.keys(dados.rows[0])
-              const colunasStr = colunas.map(c => `"${c}"`).join(', ')
-              
-              const values = []
-              const placeholders = []
-              let paramIndex = 1
-              
-              dados.rows.forEach((row) => {
-                const rowPlaceholders = colunas.map(() => `$${paramIndex++}`)
-                placeholders.push(`(${rowPlaceholders.join(', ')})`)
-                colunas.forEach(col => values.push(row[col]))
-              })
-              
-              await clientNeon.query(
-                `INSERT INTO "${tabela}" (${colunasStr}) VALUES ${placeholders.join(', ')} ON CONFLICT DO NOTHING`,
-                values
-              )
-              
-              totalRegistros += dados.rows.length
-              log(`     ✓ ${tabela}: ${dados.rows.length} registros adicionados`)
-            }
-          } else {
-            log(`     ✓ ${tabela}: já sincronizado`)
-          }
-        }
-      } catch (err) {
-        log(`     ⚠ ${tabela}: erro ao sincronizar - ${err.message}`)
-      }
-    }
-    
-    // 5. Resumo
-    log('5/5 - Sincronização concluída!')
-    log('')
-    log('===== RESUMO =====')
-    log(`Tabelas processadas: ${tabelasSupabaseList.length}`)
-    log(`Tabelas criadas: ${tabelasFaltantes.length}`)
-    log(`Registros sincronizados: ${totalRegistros}`)
-    log(`Modo: ${config.modoSincronizacao}`)
-    log('==================')
-    log('')
-    
-  } catch (error) {
-    erro('Falha na sincronização', error)
-  } finally {
-    await clientSupabase.end()
-    await clientNeon.end()
+    resultado[tabela] = Number(rows[0].total)
+  }
+  return resultado
+}
+
+async function estruturaTabela(cliente) {
+  const colunas = await cliente.query(`
+    SELECT
+      a.attname AS nome,
+      format_type(a.atttypid, a.atttypmod) AS tipo,
+      a.attnotnull AS nao_nulo,
+      pg_get_expr(d.adbin, d.adrelid) AS padrao,
+      a.attidentity AS identidade,
+      a.attgenerated AS gerada,
+      coll.collname AS collation
+    FROM pg_attribute a
+    JOIN pg_class c ON c.oid = a.attrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+    LEFT JOIN pg_collation coll ON coll.oid = a.attcollation AND a.attcollation <> 0
+    WHERE n.nspname = 'public'
+      AND c.relname = $1
+      AND a.attnum > 0
+      AND NOT a.attisdropped
+    ORDER BY a.attnum
+  `, [TABELA])
+
+  const restricoes = await cliente.query(`
+    SELECT con.conname AS nome, con.contype AS tipo,
+           pg_get_constraintdef(con.oid, true) AS definicao
+    FROM pg_constraint con
+    JOIN pg_class c ON c.oid = con.conrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relname = $1
+    ORDER BY CASE con.contype WHEN 'p' THEN 1 WHEN 'u' THEN 2 WHEN 'c' THEN 3 WHEN 'x' THEN 4 WHEN 'f' THEN 5 ELSE 6 END,
+             con.conname
+  `, [TABELA])
+
+  const indices = await cliente.query(`
+    SELECT i.relname AS nome, pg_get_indexdef(i.oid) AS definicao
+    FROM pg_index ix
+    JOIN pg_class t ON t.oid = ix.indrelid
+    JOIN pg_class i ON i.oid = ix.indexrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    WHERE n.nspname = 'public'
+      AND t.relname = $1
+      AND NOT EXISTS (
+        SELECT 1 FROM pg_constraint con WHERE con.conindid = ix.indexrelid
+      )
+    ORDER BY i.relname
+  `, [TABELA])
+
+  const seguranca = await cliente.query(`
+    SELECT c.relrowsecurity AS rls, c.relforcerowsecurity AS rls_forcada
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relname = $1
+  `, [TABELA])
+
+  const politicas = await cliente.query(`
+    SELECT policyname AS nome, permissive, roles, cmd, qual, with_check
+    FROM pg_policies
+    WHERE schemaname = 'public' AND tablename = $1
+    ORDER BY policyname
+  `, [TABELA])
+
+  const sequencias = await cliente.query(`
+    SELECT
+      seq.relname AS nome,
+      col.attname AS coluna,
+      pg_get_serial_sequence(format('%I.%I', 'public', $1::text), col.attname) AS sequencia_qualificada,
+      s.seqtypid::regtype::text AS tipo,
+      s.seqstart AS inicio,
+      s.seqincrement AS incremento,
+      s.seqmin AS minimo,
+      s.seqmax AS maximo,
+      s.seqcache AS cache,
+      s.seqcycle AS ciclo
+    FROM pg_depend dep
+    JOIN pg_class seq ON seq.oid = dep.objid AND seq.relkind = 'S'
+    JOIN pg_class tab ON tab.oid = dep.refobjid
+    JOIN pg_namespace n ON n.oid = tab.relnamespace
+    JOIN pg_attribute col ON col.attrelid = tab.oid AND col.attnum = dep.refobjsubid
+    JOIN pg_sequence s ON s.seqrelid = seq.oid
+    WHERE n.nspname = 'public'
+      AND tab.relname = $1
+      AND dep.deptype = 'a'
+      AND col.attidentity = ''
+    ORDER BY seq.relname
+  `, [TABELA])
+
+  const privilegios = await cliente.query(`
+    SELECT
+      CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(acl.grantee) END AS papel,
+      acl.privilege_type AS privilegio,
+      acl.is_grantable AS concedivel
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl, acldefault('r', c.relowner))) acl
+    WHERE n.nspname = 'public' AND c.relname = $1
+    ORDER BY papel, privilegio
+  `, [TABELA])
+
+  return {
+    colunas: colunas.rows,
+    restricoes: restricoes.rows,
+    indices: indices.rows,
+    rls: seguranca.rows[0]?.rls ?? false,
+    rlsForcada: seguranca.rows[0]?.rls_forcada ?? false,
+    politicas: politicas.rows,
+    sequencias: sequencias.rows,
+    privilegios: privilegios.rows,
   }
 }
 
-// Executar
-sincronizarNeon()
+function definicaoColuna(coluna, incluirPadrao = true) {
+  let sql = `${q(coluna.nome)} ${coluna.tipo}`
+  if (coluna.collation && coluna.collation !== 'default') sql += ` COLLATE ${q(coluna.collation)}`
+  if (coluna.identidade === 'a') sql += ' GENERATED ALWAYS AS IDENTITY'
+  else if (coluna.identidade === 'd') sql += ' GENERATED BY DEFAULT AS IDENTITY'
+  else if (coluna.gerada === 's' && coluna.padrao) sql += ` GENERATED ALWAYS AS (${coluna.padrao}) STORED`
+  else if (incluirPadrao && coluna.padrao) sql += ` DEFAULT ${coluna.padrao}`
+  if (coluna.nao_nulo) sql += ' NOT NULL'
+  return sql
+}
+
+async function garantirSequencias(destino, estrutura) {
+  for (const seq of estrutura.sequencias) {
+    await destino.query(`
+      CREATE SEQUENCE IF NOT EXISTS ${qualificado('public', seq.nome)}
+      AS ${seq.tipo}
+      START WITH ${Number(seq.inicio)}
+      INCREMENT BY ${Number(seq.incremento)}
+      MINVALUE ${Number(seq.minimo)}
+      MAXVALUE ${Number(seq.maximo)}
+      CACHE ${Number(seq.cache)}
+      ${seq.ciclo ? 'CYCLE' : 'NO CYCLE'}
+    `)
+  }
+}
+
+async function garantirTabela(destino, estrutura) {
+  const existe = await destino.query(
+    `SELECT to_regclass($1) IS NOT NULL AS existe`,
+    [`public.${TABELA}`],
+  )
+
+  await garantirSequencias(destino, estrutura)
+
+  if (!existe.rows[0].existe) {
+    const partes = estrutura.colunas.map((c) => definicaoColuna(c))
+    // PK/UNIQUE/CHECK/EXCLUDE entram na criação; FK depois, já com a tabela presente.
+    for (const restricao of estrutura.restricoes.filter((r) => r.tipo !== 'f')) {
+      partes.push(`CONSTRAINT ${q(restricao.nome)} ${restricao.definicao}`)
+    }
+    await destino.query(`CREATE TABLE ${qualificado('public', TABELA)} (${partes.join(', ')})`)
+  } else {
+    const atuais = await destino.query(`
+      SELECT column_name AS nome
+      FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = $1
+    `, [TABELA])
+    const nomesAtuais = new Set(atuais.rows.map((r) => r.nome))
+    for (const coluna of estrutura.colunas) {
+      if (!nomesAtuais.has(coluna.nome)) {
+        // Sem NOT NULL imediato para não falhar se já houver linhas; o padrão da origem é aplicado.
+        const definicao = definicaoColuna({ ...coluna, nao_nulo: false })
+        await destino.query(
+          `ALTER TABLE ${qualificado('public', TABELA)} ADD COLUMN ${definicao}`,
+        )
+      }
+    }
+    for (const restricao of estrutura.restricoes) {
+      const existeRestricao = await destino.query(`
+        SELECT 1
+        FROM pg_constraint con
+        JOIN pg_class c ON c.oid = con.conrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public' AND c.relname = $1 AND con.conname = $2
+      `, [TABELA, restricao.nome])
+      if (existeRestricao.rowCount === 0) {
+        await destino.query(
+          `ALTER TABLE ${qualificado('public', TABELA)} ADD CONSTRAINT ${q(restricao.nome)} ${restricao.definicao}`,
+        )
+      }
+    }
+  }
+
+  if (existe.rows[0].existe) {
+    for (const restricao of estrutura.restricoes.filter((r) => r.tipo === 'f')) {
+      const existeFk = await destino.query(`
+        SELECT 1 FROM pg_constraint con
+        JOIN pg_class c ON c.oid = con.conrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public' AND c.relname = $1 AND con.conname = $2
+      `, [TABELA, restricao.nome])
+      if (existeFk.rowCount === 0) {
+        await destino.query(
+          `ALTER TABLE ${qualificado('public', TABELA)} ADD CONSTRAINT ${q(restricao.nome)} ${restricao.definicao}`,
+        )
+      }
+    }
+  } else {
+    for (const restricao of estrutura.restricoes.filter((r) => r.tipo === 'f')) {
+      await destino.query(
+        `ALTER TABLE ${qualificado('public', TABELA)} ADD CONSTRAINT ${q(restricao.nome)} ${restricao.definicao}`,
+      )
+    }
+  }
+
+  for (const seq of estrutura.sequencias) {
+    await destino.query(
+      `ALTER SEQUENCE ${qualificado('public', seq.nome)} OWNED BY ${qualificado('public', TABELA)}.${q(seq.coluna)}`,
+    )
+  }
+
+  for (const indice of estrutura.indices) {
+    const definicao = indice.definicao.replace(
+      /^CREATE (UNIQUE )?INDEX /i,
+      (_m, unico) => `CREATE ${unico ?? ''}INDEX IF NOT EXISTS `,
+    )
+    await destino.query(definicao)
+  }
+
+  await destino.query(
+    `ALTER TABLE ${qualificado('public', TABELA)} ${estrutura.rls ? 'ENABLE' : 'DISABLE'} ROW LEVEL SECURITY`,
+  )
+  await destino.query(
+    `ALTER TABLE ${qualificado('public', TABELA)} ${estrutura.rlsForcada ? 'FORCE' : 'NO FORCE'} ROW LEVEL SECURITY`,
+  )
+
+  for (const politica of estrutura.politicas) {
+    const existePolitica = await destino.query(`
+      SELECT 1 FROM pg_policies
+      WHERE schemaname = 'public' AND tablename = $1 AND policyname = $2
+    `, [TABELA, politica.nome])
+    if (existePolitica.rowCount > 0) continue
+    const papeis = (politica.roles ?? ['public'])
+      .map((papel) => (papel === 'public' ? 'PUBLIC' : q(papel)))
+      .join(', ')
+    let sql = `CREATE POLICY ${q(politica.nome)} ON ${qualificado('public', TABELA)}`
+    sql += ` AS ${politica.permissive === 'RESTRICTIVE' ? 'RESTRICTIVE' : 'PERMISSIVE'}`
+    sql += ` FOR ${politica.cmd} TO ${papeis}`
+    if (politica.qual) sql += ` USING (${politica.qual})`
+    if (politica.with_check) sql += ` WITH CHECK (${politica.with_check})`
+    await destino.query(sql)
+  }
+
+  // Fecha acesso público como na origem e concede somente privilégios de papéis existentes.
+  await destino.query(`REVOKE ALL ON TABLE ${qualificado('public', TABELA)} FROM PUBLIC`)
+  for (const item of estrutura.privilegios) {
+    if (item.papel === 'PUBLIC') continue
+    const papelExiste = await destino.query(
+      'SELECT 1 FROM pg_roles WHERE rolname = $1',
+      [item.papel],
+    )
+    if (papelExiste.rowCount === 0) continue
+    await destino.query(
+      `GRANT ${item.privilegio} ON TABLE ${qualificado('public', TABELA)} TO ${q(item.papel)}${item.concedivel ? ' WITH GRANT OPTION' : ''}`,
+    )
+  }
+  for (const papel of ['anon', 'authenticated']) {
+    const existePapel = await destino.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [papel])
+    const concedidoNaOrigem = estrutura.privilegios.some((p) => p.papel === papel)
+    if (existePapel.rowCount > 0 && !concedidoNaOrigem) {
+      await destino.query(`REVOKE ALL ON TABLE ${qualificado('public', TABELA)} FROM ${q(papel)}`)
+    }
+  }
+}
+
+function canonico(valor) {
+  if (valor instanceof Date) return valor.toISOString()
+  if (Array.isArray(valor)) return valor.map(canonico)
+  if (valor && typeof valor === 'object') {
+    return Object.fromEntries(Object.entries(valor).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, canonico(v)]))
+  }
+  return valor
+}
+
+async function executar() {
+  const origem = new Client({ connectionString: origemUrl })
+  const destino = new Client({ connectionString: destinoUrl })
+  let transacaoDestino = false
+
+  try {
+    await origem.connect()
+    await destino.connect()
+    await origem.query('BEGIN TRANSACTION READ ONLY')
+    await destino.query('BEGIN')
+    transacaoDestino = true
+    await destino.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`agenda-jhoninha-${TABELA}-neon`])
+
+    const tabelasOrigem = await tabelasPublicas(origem)
+    const tabelasDestinoAntes = await tabelasPublicas(destino)
+    if (tabelasOrigem.length !== 15 || !tabelasOrigem.includes(TABELA)) {
+      throw new Error(`Origem inesperada: ${tabelasOrigem.length} tabelas públicas; esperado 15 incluindo ${TABELA}.`)
+    }
+
+    const estrutura = await estruturaTabela(origem)
+    if (estrutura.colunas.length === 0) throw new Error(`Estrutura de ${TABELA} não encontrada na origem.`)
+
+    const colunas = estrutura.colunas.map((c) => c.nome)
+    const pk = estrutura.restricoes.find((r) => r.tipo === 'p')
+    if (!pk) throw new Error(`${TABELA} sem chave primária na origem; inserção segura interrompida.`)
+
+    const registrosOrigem = await origem.query(
+      `SELECT ${colunas.map(q).join(', ')} FROM ${qualificado('public', TABELA)}`,
+    )
+    const contagensOrigem = await contagens(origem, tabelasOrigem)
+    const contagensDestinoAntes = await contagens(destino, tabelasDestinoAntes)
+
+    await garantirTabela(destino, estrutura)
+
+    const existentes = await destino.query(
+      `SELECT ${colunas.map(q).join(', ')} FROM ${qualificado('public', TABELA)}`,
+    )
+    const porIdDestino = new Map(existentes.rows.map((r) => [String(r.id), r]))
+    let divergentesPreservados = 0
+    for (const registro of registrosOrigem.rows) {
+      const atual = porIdDestino.get(String(registro.id))
+      if (atual && JSON.stringify(canonico(atual)) !== JSON.stringify(canonico(registro))) {
+        divergentesPreservados += 1
+      }
+    }
+
+    let inseridos = 0
+    if (registrosOrigem.rows.length > 0) {
+      const placeholders = colunas.map((_, i) => `$${i + 1}`).join(', ')
+      const sql = `
+        INSERT INTO ${qualificado('public', TABELA)} (${colunas.map(q).join(', ')})
+        VALUES (${placeholders})
+        ON CONFLICT DO NOTHING
+      `
+      for (const registro of registrosOrigem.rows) {
+        const resultado = await destino.query(sql, colunas.map((c) => registro[c]))
+        inseridos += resultado.rowCount
+      }
+    }
+
+    for (const seq of estrutura.sequencias) {
+      const maximo = await destino.query(
+        `SELECT max(${q(seq.coluna)}) AS maximo FROM ${qualificado('public', TABELA)}`,
+      )
+      if (maximo.rows[0].maximo !== null) {
+        await destino.query(
+          `SELECT setval($1::regclass, $2::bigint, true)`,
+          [`public.${seq.nome}`, String(maximo.rows[0].maximo)],
+        )
+      }
+    }
+
+    const tabelasDestinoDepois = await tabelasPublicas(destino)
+    const contagensDestinoDepois = await contagens(destino, tabelasDestinoDepois)
+    const faltantes = tabelasOrigem.filter((t) => !tabelasDestinoDepois.includes(t))
+    const extras = tabelasDestinoDepois.filter((t) => !tabelasOrigem.includes(t))
+    const divergenciasContagem = tabelasOrigem
+      .filter((t) => contagensOrigem[t] !== contagensDestinoDepois[t])
+      .map((t) => ({ tabela: t, supabase: contagensOrigem[t], neon: contagensDestinoDepois[t] }))
+
+    if (faltantes.length > 0 || divergenciasContagem.length > 0) {
+      throw new Error(`Validação falhou; rollback aplicado. Faltantes=${faltantes.join(',') || 'nenhuma'}; contagens divergentes=${JSON.stringify(divergenciasContagem)}`)
+    }
+
+    const estruturaDestino = await estruturaTabela(destino)
+    const validacaoEstrutura = {
+      colunas: estruturaDestino.colunas.length,
+      restricoes: estruturaDestino.restricoes.length,
+      indices: estruturaDestino.indices.length,
+      politicas: estruturaDestino.politicas.length,
+      sequencias: estruturaDestino.sequencias.length,
+      rls: estruturaDestino.rls,
+      rls_forcada: estruturaDestino.rlsForcada,
+    }
+    if (
+      validacaoEstrutura.colunas !== estrutura.colunas.length ||
+      validacaoEstrutura.restricoes !== estrutura.restricoes.length ||
+      validacaoEstrutura.indices !== estrutura.indices.length ||
+      validacaoEstrutura.politicas !== estrutura.politicas.length ||
+      validacaoEstrutura.sequencias !== estrutura.sequencias.length ||
+      validacaoEstrutura.rls !== estrutura.rls ||
+      validacaoEstrutura.rls_forcada !== estrutura.rlsForcada
+    ) {
+      throw new Error('Validação estrutural de avisos_clientes falhou; rollback aplicado.')
+    }
+
+    await destino.query('COMMIT')
+    transacaoDestino = false
+    await origem.query('COMMIT')
+
+    const relatorio = {
+      status: 'ok',
+      tabela: TABELA,
+      tabelas_supabase: tabelasOrigem.length,
+      tabelas_neon_antes: tabelasDestinoAntes.length,
+      tabelas_neon_depois: tabelasDestinoDepois.length,
+      tabelas_extras_neon_preservadas: extras,
+      avisos_supabase: registrosOrigem.rowCount,
+      avisos_neon_antes: contagensDestinoAntes[TABELA] ?? 0,
+      avisos_inseridos: inseridos,
+      avisos_neon_depois: contagensDestinoDepois[TABELA],
+      divergentes_preservados: divergentesPreservados,
+      contagens_supabase: contagensOrigem,
+      contagens_neon_depois: contagensDestinoDepois,
+      estrutura: validacaoEstrutura,
+    }
+    console.log('RELATORIO_JSON_INICIO')
+    console.log(JSON.stringify(relatorio))
+    console.log('RELATORIO_JSON_FIM')
+  } catch (erro) {
+    if (transacaoDestino) {
+      try { await destino.query('ROLLBACK') } catch {}
+    }
+    try { await origem.query('ROLLBACK') } catch {}
+    console.error(`ERRO: ${erro.message}`)
+    process.exitCode = 1
+  } finally {
+    await Promise.allSettled([origem.end(), destino.end()])
+  }
+}
+
+await executar()
