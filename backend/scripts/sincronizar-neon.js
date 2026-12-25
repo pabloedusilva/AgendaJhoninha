@@ -4,18 +4,23 @@
  * a partir da estrutura real do Supabase e insere apenas registros ausentes.
  * Não apaga nem sobrescreve registros existentes/divergentes.
  */
-import pg from 'pg'
-
-const { Client } = pg
 const TABELA = 'avisos_clientes'
+const MARCADOR = 'TEMP_SYNC_AVISOS_V2_BACKEND_SCRIPTS_SINCRONIZAR_NEON'
 const origemUrl = process.env.DATABASE_URL
 const destinoUrl = process.env.NEON_DATABASE_URL
 
+console.log(`EXECUTOR_TEMPORARIO=${MARCADOR}`)
+if (process.env.SYNC_MODE !== 'incremental') {
+  console.error('ERRO: SYNC_MODE deve ser incremental; execução interrompida sem escrita.')
+  process.exit(1)
+}
 if (!origemUrl || !destinoUrl) {
   console.error('ERRO: DATABASE_URL e NEON_DATABASE_URL são obrigatórias.')
   process.exit(1)
 }
 
+const { default: pg } = await import('pg')
+const { Client } = pg
 const q = (identificador) => `"${String(identificador).replaceAll('"', '""')}"`
 const qualificado = (schema, nome) => `${q(schema)}.${q(nome)}`
 const literal = (valor) => `'${String(valor).replaceAll("'", "''")}'`
@@ -211,76 +216,25 @@ async function garantirTabela(destino, estrutura) {
     `SELECT to_regclass($1) IS NOT NULL AS existe`,
     [`public.${TABELA}`],
   )
+  if (existe.rows[0].existe) return false
 
   await garantirSequencias(destino, estrutura)
-
-  if (!existe.rows[0].existe) {
-    const partes = estrutura.colunas.map((c) => definicaoColuna(c))
-    // PK/UNIQUE/CHECK/EXCLUDE entram na criação; FK depois, já com a tabela presente.
-    for (const restricao of estrutura.restricoes.filter((r) => !['f', 'n', 't'].includes(r.tipo))) {
-      partes.push(`CONSTRAINT ${q(restricao.nome)} ${normalizarDefinicao(restricao.definicao)}`)
-    }
-    await destino.query(`CREATE TABLE ${qualificado('public', TABELA)} (${partes.join(', ')})`)
-  } else {
-    const atuais = await destino.query(`
-      SELECT column_name AS nome
-      FROM information_schema.columns
-      WHERE table_schema = 'public' AND table_name = $1
-    `, [TABELA])
-    const nomesAtuais = new Set(atuais.rows.map((r) => r.nome))
-    for (const coluna of estrutura.colunas) {
-      if (!nomesAtuais.has(coluna.nome)) {
-        // Sem NOT NULL imediato para não falhar se já houver linhas; o padrão da origem é aplicado.
-        const definicao = definicaoColuna({ ...coluna, nao_nulo: false })
-        await destino.query(
-          `ALTER TABLE ${qualificado('public', TABELA)} ADD COLUMN ${definicao}`,
-        )
-      }
-    }
-    for (const restricao of estrutura.restricoes.filter((r) => !['n', 't'].includes(r.tipo))) {
-      const existeRestricao = await destino.query(`
-        SELECT 1
-        FROM pg_constraint con
-        JOIN pg_class c ON c.oid = con.conrelid
-        JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname = 'public' AND c.relname = $1 AND con.conname = $2
-      `, [TABELA, restricao.nome])
-      if (existeRestricao.rowCount === 0) {
-        await destino.query(
-          `ALTER TABLE ${qualificado('public', TABELA)} ADD CONSTRAINT ${q(restricao.nome)} ${normalizarDefinicao(restricao.definicao)}`,
-        )
-      }
-    }
+  const partes = estrutura.colunas.map((c) => definicaoColuna(c))
+  for (const restricao of estrutura.restricoes.filter((r) => !['f', 'n', 't'].includes(r.tipo))) {
+    partes.push(`CONSTRAINT ${q(restricao.nome)} ${normalizarDefinicao(restricao.definicao)}`)
   }
+  await destino.query(`CREATE TABLE ${qualificado('public', TABELA)} (${partes.join(', ')})`)
 
-  if (existe.rows[0].existe) {
-    for (const restricao of estrutura.restricoes.filter((r) => r.tipo === 'f')) {
-      const existeFk = await destino.query(`
-        SELECT 1 FROM pg_constraint con
-        JOIN pg_class c ON c.oid = con.conrelid
-        JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname = 'public' AND c.relname = $1 AND con.conname = $2
-      `, [TABELA, restricao.nome])
-      if (existeFk.rowCount === 0) {
-        await destino.query(
-          `ALTER TABLE ${qualificado('public', TABELA)} ADD CONSTRAINT ${q(restricao.nome)} ${normalizarDefinicao(restricao.definicao)}`,
-        )
-      }
-    }
-  } else {
-    for (const restricao of estrutura.restricoes.filter((r) => r.tipo === 'f')) {
-      await destino.query(
-        `ALTER TABLE ${qualificado('public', TABELA)} ADD CONSTRAINT ${q(restricao.nome)} ${normalizarDefinicao(restricao.definicao)}`,
-      )
-    }
+  for (const restricao of estrutura.restricoes.filter((r) => r.tipo === 'f')) {
+    await destino.query(
+      `ALTER TABLE ${qualificado('public', TABELA)} ADD CONSTRAINT ${q(restricao.nome)} ${normalizarDefinicao(restricao.definicao)}`,
+    )
   }
-
   for (const seq of estrutura.sequencias) {
     await destino.query(
       `ALTER SEQUENCE ${qualificado('public', seq.nome)} OWNED BY ${qualificado('public', TABELA)}.${q(seq.coluna)}`,
     )
   }
-
   for (const indice of estrutura.indices) {
     const definicao = indice.definicao.replace(
       /^CREATE (UNIQUE )?INDEX /i,
@@ -288,20 +242,13 @@ async function garantirTabela(destino, estrutura) {
     )
     await destino.query(definicao)
   }
-
   await destino.query(
     `ALTER TABLE ${qualificado('public', TABELA)} ${estrutura.rls ? 'ENABLE' : 'DISABLE'} ROW LEVEL SECURITY`,
   )
   await destino.query(
     `ALTER TABLE ${qualificado('public', TABELA)} ${estrutura.rlsForcada ? 'FORCE' : 'NO FORCE'} ROW LEVEL SECURITY`,
   )
-
   for (const politica of estrutura.politicas) {
-    const existePolitica = await destino.query(`
-      SELECT 1 FROM pg_policies
-      WHERE schemaname = 'public' AND tablename = $1 AND policyname = $2
-    `, [TABELA, politica.nome])
-    if (existePolitica.rowCount > 0) continue
     const papeis = (politica.roles ?? ['public'])
       .map((papel) => (papel === 'public' ? 'PUBLIC' : q(papel)))
       .join(', ')
@@ -312,27 +259,21 @@ async function garantirTabela(destino, estrutura) {
     if (politica.with_check) sql += ` WITH CHECK (${politica.with_check})`
     await destino.query(sql)
   }
-
-  // Fecha acesso público como na origem e concede somente privilégios de papéis existentes.
-  await destino.query(`REVOKE ALL ON TABLE ${qualificado('public', TABELA)} FROM PUBLIC`)
+  // Tabela recém-criada: aplicar privilégios da origem sem revogar nada preexistente.
   for (const item of estrutura.privilegios) {
-    if (item.papel === 'PUBLIC') continue
-    const papelExiste = await destino.query(
-      'SELECT 1 FROM pg_roles WHERE rolname = $1',
-      [item.papel],
-    )
+    if (item.papel === 'PUBLIC') {
+      await destino.query(
+        `GRANT ${item.privilegio} ON TABLE ${qualificado('public', TABELA)} TO PUBLIC${item.concedivel ? ' WITH GRANT OPTION' : ''}`,
+      )
+      continue
+    }
+    const papelExiste = await destino.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [item.papel])
     if (papelExiste.rowCount === 0) continue
     await destino.query(
       `GRANT ${item.privilegio} ON TABLE ${qualificado('public', TABELA)} TO ${q(item.papel)}${item.concedivel ? ' WITH GRANT OPTION' : ''}`,
     )
   }
-  for (const papel of ['anon', 'authenticated']) {
-    const existePapel = await destino.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [papel])
-    const concedidoNaOrigem = estrutura.privilegios.some((p) => p.papel === papel)
-    if (existePapel.rowCount > 0 && !concedidoNaOrigem) {
-      await destino.query(`REVOKE ALL ON TABLE ${qualificado('public', TABELA)} FROM ${q(papel)}`)
-    }
-  }
+  return true
 }
 
 function canonico(valor) {
@@ -376,7 +317,7 @@ async function executar() {
     const contagensOrigem = await contagens(origem, tabelasOrigem)
     const contagensDestinoAntes = await contagens(destino, tabelasDestinoAntes)
 
-    await garantirTabela(destino, estrutura)
+    const tabelaCriada = await garantirTabela(destino, estrutura)
 
     const existentes = await destino.query(
       `SELECT ${colunas.map(q).join(', ')} FROM ${qualificado('public', TABELA)}`,
@@ -456,6 +397,8 @@ async function executar() {
 
     const relatorio = {
       status: 'ok',
+      executor: MARCADOR,
+      tabela_criada: tabelaCriada,
       tabela: TABELA,
       tabelas_supabase: tabelasOrigem.length,
       tabelas_neon_antes: tabelasDestinoAntes.length,
