@@ -7,7 +7,7 @@
  */
 import { pathToFileURL } from 'node:url'
 
-export const MARCADOR = 'TEMP_SYNC_COMPLETO_V6_BACKEND_SCRIPTS_SINCRONIZAR_NEON'
+export const MARCADOR = 'TEMP_SYNC_COMPLETO_V7_BACKEND_SCRIPTS_SINCRONIZAR_NEON'
 const modo = 'executar'
 
 export function normalizarDefinicao(definicao) {
@@ -72,6 +72,39 @@ export function normalizarTipoColuna(tipo) {
     .replace(/\b(time|timestamp)(?:\(0\))?(?=\s+(?:without|with) time zone\b)/g, '$1(0)')
     .replace(/\b(time|timestamp)(?:\(0\))?$/g, '$1(0)')
     .replace(/\s+/g, ' ')
+}
+
+export function ehObrigatoria(coluna) {
+  if (typeof coluna?.obrigatoria === 'boolean') return coluna.obrigatoria
+  if (coluna?.nullable !== undefined) return String(coluna.nullable).toUpperCase() === 'NO'
+  return ['true', 't', '1', 'sim', 'yes'].includes(String(coluna?.obrigatoria ?? '').toLowerCase())
+}
+
+export function normalizarDatetimePrecision(coluna) {
+  const tipo = normalizarTipoColuna(coluna?.tipo ?? coluna?.data_type ?? '')
+  const temporal = /\b(time|timestamp)(?:\(\d+\))?(?:\s+(?:without|with) time zone)?\b/.test(tipo)
+  if (!temporal) return coluna?.datetime_precision ?? null
+  const precisao = coluna?.datetime_precision
+  if (precisao === null || precisao === undefined || precisao === '') return 0
+  const numero = Number(precisao)
+  return Number.isFinite(numero) ? numero : precisao
+}
+
+export function normalizarColunaComparacao(coluna) {
+  return {
+    ...coluna,
+    tipo: normalizarTipoColuna(coluna?.tipo ?? coluna?.data_type ?? ''),
+    nullable: ehObrigatoria(coluna) ? 'NO' : 'YES',
+    obrigatoria: ehObrigatoria(coluna),
+    datetime_precision: normalizarDatetimePrecision(coluna),
+  }
+}
+
+export function diferencasColuna(origem, destino) {
+  const a = normalizarColunaComparacao(origem)
+  const b = normalizarColunaComparacao(destino)
+  return ['tipo', 'nullable', 'datetime_precision', 'padrao', 'identidade', 'gerada']
+    .filter((campo) => String(a[campo] ?? '') !== String(b[campo] ?? ''))
 }
 
 export function objetoExtensaoIgnorado(nome) {
@@ -181,12 +214,19 @@ async function lerCatalogo(cliente) {
   const colunas = await cliente.query(`
     SELECT c.relname AS tabela, a.attname AS nome, a.attnum AS posicao,
            format_type(a.atttypid, a.atttypmod) AS tipo, a.attnotnull AS obrigatoria,
+           CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END AS nullable,
+           CASE
+             WHEN tipo_coluna.typname IN ('time', 'timetz', 'timestamp', 'timestamptz')
+               THEN CASE WHEN a.atttypmod = -1 THEN NULL ELSE a.atttypmod END
+             ELSE NULL
+           END AS datetime_precision,
            pg_get_expr(d.adbin, d.adrelid) AS padrao,
            a.attidentity AS identidade, a.attgenerated AS gerada,
            coll.collname AS collation
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+    JOIN pg_type tipo_coluna ON tipo_coluna.oid = a.atttypid
     LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum
     LEFT JOIN pg_collation coll ON coll.oid = a.attcollation AND coll.collname <> 'default'
     WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
@@ -369,10 +409,7 @@ async function comparar(origem, destino, catalogoOrigem, catalogoDestino) {
     for (const coluna of tabelaOrigem.colunas) {
       const outra = colunasDestino.get(coluna.nome)
       if (!outra) continue
-      const campos = ['tipo', 'obrigatoria', 'padrao', 'identidade', 'gerada']
-        .filter((campo) => campo === 'tipo'
-          ? normalizarTipoColuna(coluna[campo]) !== normalizarTipoColuna(outra[campo])
-          : String(coluna[campo] ?? '') !== String(outra[campo] ?? ''))
+      const campos = diferencasColuna(coluna, outra)
       if (campos.length) diferencas.push({ coluna: coluna.nome, campos })
     }
     if (diferencas.length) relatorio.diferencasColunas[nome] = diferencas
@@ -664,6 +701,7 @@ async function executar(origem, destino, catalogoOrigem, catalogoDestino, relato
     totalOrfaos: 0,
     papeisAusentesIgnorados: [],
     colunasNotNullAlinhadas: {},
+    execucoesEstrutura: [],
     divergenciasPreservadas: [],
   }
 
@@ -776,15 +814,19 @@ async function executar(origem, destino, catalogoOrigem, catalogoDestino, relato
       const destinoPorNome = new Map(tabelaDestino.colunas.map((c) => [c.nome, c]))
       for (const coluna of tabelaOrigem.colunas) {
         const colunaDestino = destinoPorNome.get(coluna.nome)
-        if (!coluna.obrigatoria || !colunaDestino || colunaDestino.obrigatoria) continue
+        if (!ehObrigatoria(coluna) || !colunaDestino || ehObrigatoria(colunaDestino)) continue
         const contagem = await destino.query(
           `SELECT COUNT(*)::bigint AS nulos FROM ${qualificado(nome)} WHERE ${citar(coluna.nome)} IS NULL`,
         )
         const nulos = Number(contagem.rows[0]?.nulos || 0)
         if (nulos > 0) {
-          resultado.divergenciasPreservadas.push({
+          const preservada = {
             tabela: nome, coluna: coluna.nome, tipo: 'not_null', nulosDestino: nulos,
-          })
+            nullableOrigem: 'NO', nullableDestino: 'YES', aplicado: false,
+            motivo: 'há valores nulos no destino',
+          }
+          resultado.divergenciasPreservadas.push(preservada)
+          resultado.execucoesEstrutura.push({ acao: 'SET_NOT_NULL', ...preservada })
           continue
         }
         await destino.query('SAVEPOINT sincronizacao_not_null')
@@ -796,13 +838,22 @@ async function executar(origem, destino, catalogoOrigem, catalogoDestino, relato
           resultado.colunasNotNullAlinhadas[nome] = [
             ...(resultado.colunasNotNullAlinhadas[nome] || []), coluna.nome,
           ]
+          resultado.execucoesEstrutura.push({
+            acao: 'SET_NOT_NULL', tabela: nome, coluna: coluna.nome,
+            nullableOrigem: 'NO', nullableDestinoAntes: 'YES',
+            nullableDestinoDepois: 'NO', nulosDestino: 0, aplicado: true,
+          })
         } catch (erro) {
           await destino.query('ROLLBACK TO SAVEPOINT sincronizacao_not_null')
           await destino.query('RELEASE SAVEPOINT sincronizacao_not_null')
-          resultado.divergenciasPreservadas.push({
+          const preservada = {
             tabela: nome, coluna: coluna.nome, tipo: 'not_null',
+            nullableOrigem: 'NO', nullableDestino: 'YES', aplicado: false,
+            motivo: 'não foi possível aplicar SET NOT NULL',
             nulosDestino: 0, codigo: erro.code ?? null,
-          })
+          }
+          resultado.divergenciasPreservadas.push(preservada)
+          resultado.execucoesEstrutura.push({ acao: 'SET_NOT_NULL', ...preservada })
         }
       }
     }
@@ -965,6 +1016,7 @@ function imprimirResumo(titulo, relatorio, execucao = null, validacao = null) {
     console.log(`Bloqueios: ${JSON.stringify(execucao.bloqueios)}`)
     console.log(`Órfãos pulados: ${JSON.stringify(execucao.orfaos)}`)
     console.log(`NOT NULL alinhadas: ${JSON.stringify(execucao.colunasNotNullAlinhadas || {})}`)
+    console.log(`Execuções de estrutura: ${JSON.stringify(execucao.execucoesEstrutura || [])}`)
     console.log(`Divergências preservadas: ${JSON.stringify(execucao.divergenciasPreservadas || [])}`)
   }
   if (validacao) {
