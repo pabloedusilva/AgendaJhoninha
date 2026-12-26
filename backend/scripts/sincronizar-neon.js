@@ -7,7 +7,7 @@
  */
 import { pathToFileURL } from 'node:url'
 
-export const MARCADOR = 'TEMP_SYNC_COMPLETO_V7_BACKEND_SCRIPTS_SINCRONIZAR_NEON'
+export const MARCADOR = 'TEMP_SYNC_COMPLETO_V8_BACKEND_SCRIPTS_SINCRONIZAR_NEON'
 const modo = 'executar'
 
 export function normalizarDefinicao(definicao) {
@@ -111,6 +111,41 @@ export function objetoExtensaoIgnorado(nome) {
   return /^pg_stat_statements(?:_|$)/.test(String(nome ?? ''))
 }
 
+export function normalizarDefinicaoEstrutura(definicao) {
+  return normalizarDefinicao(String(definicao ?? ''))
+    .replace(/\bpublic\./gi, '')
+    .replace(/"([a-z_][a-z0-9_]*)"/gi, '$1')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*([(),])\s*/g, '$1')
+    .trim()
+    .replace(/;$/, '')
+    .toLowerCase()
+}
+
+function nucleoExclusaoOuIndice(definicao, tabela = null) {
+  const texto = normalizarDefinicaoEstrutura(definicao)
+  let m = texto.match(/^exclude using (\w+)\((.*)\)(?: where \((.*)\))?$/)
+  if (m) return { metodo: m[1], elementos: m[2], predicado: m[3] || '' }
+  m = texto.match(/^create (unique )?index (?:if not exists )?[^ ]+ on (?:only )?([^ ]+) using (\w+)\((.*)\)(?: where \((.*)\))?$/)
+  if (!m) return null
+  if (tabela && m[2].replace(/^public\./, '') !== String(tabela).toLowerCase()) return null
+  return { metodo: m[3], elementos: m[4], predicado: m[5] || '', unico: Boolean(m[1]) }
+}
+
+export function definicoesEstruturaEquivalentes(origem, destino, tabela = null) {
+  if (!origem || !destino) return false
+  if (normalizarDefinicaoEstrutura(origem) === normalizarDefinicaoEstrutura(destino)) return true
+  const a = nucleoExclusaoOuIndice(origem, tabela)
+  const b = nucleoExclusaoOuIndice(destino, tabela)
+  return Boolean(a && b && a.metodo === b.metodo && a.elementos === b.elementos && a.predicado === b.predicado)
+}
+
+export function objetoEstruturaEquivalenteExistente(itemOrigem, itensDestino, tabela = null) {
+  return (itensDestino || []).some((item) =>
+    item.nome === itemOrigem.nome
+    && definicoesEstruturaEquivalentes(itemOrigem.definicao, item.definicao, tabela))
+}
+
 export function validarSincronizacao(antes, execucao, depois) {
   const erros = []
   if (depois.tabelasFaltantes.length) erros.push(`tabelas faltantes: ${depois.tabelasFaltantes.join(', ')}`)
@@ -133,7 +168,8 @@ export function validarSincronizacao(antes, execucao, depois) {
   const totalOrfaos = execucao.totalOrfaos || 0
   if (depois.totais.faltantes !== totalOrfaos) erros.push(`registros faltantes inseríveis: ${depois.totais.faltantes - totalOrfaos}`)
   if (execucao.falhasEstrutura.length) erros.push(`falhas de estrutura: ${execucao.falhasEstrutura.length}`)
-  if (execucao.bloqueios.length) erros.push(`bloqueios: ${execucao.bloqueios.length}`)
+  const bloqueiosNaoContabilizados = (execucao.bloqueios || []).filter((b) => !b.contabilizadoComoNaoInserivel)
+  if (bloqueiosNaoContabilizados.length) erros.push(`bloqueios: ${bloqueiosNaoContabilizados.length}`)
   const inseridas = Object.values(execucao.linhasInseridas).reduce((n, v) => n + v, 0)
   if (inseridas !== antes.totais.faltantes - totalOrfaos) {
     erros.push(`inseridas (${inseridas}) diferentes dos faltantes inseríveis (${antes.totais.faltantes - totalOrfaos})`)
@@ -249,13 +285,14 @@ async function lerCatalogo(cliente) {
   `)
   const indices = await cliente.query(`
     SELECT tabela.relname AS tabela, indice.relname AS nome,
-           pg_get_indexdef(indice.oid) AS definicao, i.indisunique AS unico
+           pg_get_indexdef(indice.oid) AS definicao, i.indisunique AS unico,
+           con.conname AS restricao_dona, con.contype AS tipo_restricao_dona
     FROM pg_index i
     JOIN pg_class indice ON indice.oid = i.indexrelid
     JOIN pg_class tabela ON tabela.oid = i.indrelid
     JOIN pg_namespace n ON n.oid = tabela.relnamespace
+    LEFT JOIN pg_constraint con ON con.conindid = indice.oid
     WHERE n.nspname = 'public'
-      AND NOT EXISTS (SELECT 1 FROM pg_constraint con WHERE con.conindid = indice.oid)
     ORDER BY tabela.relname, indice.relname
   `)
   const politicas = await cliente.query(`
@@ -335,6 +372,7 @@ async function lerCatalogo(cliente) {
       colunas: [],
       restricoes: [],
       indices: [],
+      indicesTodos: [],
       politicas: [],
       privilegios: [],
     })
@@ -343,7 +381,11 @@ async function lerCatalogo(cliente) {
   for (const restricao of restricoes.rows) {
     catalogo.tabelas.get(restricao.tabela)?.restricoes.push(restricao)
   }
-  for (const indice of indices.rows) catalogo.tabelas.get(indice.tabela)?.indices.push(indice)
+  for (const indice of indices.rows) {
+    const tabela = catalogo.tabelas.get(indice.tabela)
+    tabela?.indicesTodos.push(indice)
+    if (!indice.restricao_dona) tabela?.indices.push(indice)
+  }
   for (const politica of politicas.rows) {
     catalogo.tabelas.get(politica.tabela)?.politicas.push(politica)
   }
@@ -418,8 +460,14 @@ async function comparar(origem, destino, catalogoOrigem, catalogoDestino) {
       const existentes = new Set((destinoItens || []).map((item) => item.nome))
       return origemItens.filter((item) => !existentes.has(item.nome)).map((item) => item.nome)
     }
-    const restricoes = compararNomes(tabelaOrigem.restricoes, tabelaDestino?.restricoes)
-    const indices = compararNomes(tabelaOrigem.indices, tabelaDestino?.indices)
+    const restricoes = tabelaOrigem.restricoes
+      .filter((item) => !objetoEstruturaEquivalenteExistente(item, tabelaDestino?.restricoes, nome)
+        && !objetoEstruturaEquivalenteExistente(item, tabelaDestino?.indicesTodos, nome))
+      .map((item) => item.nome)
+    const indices = tabelaOrigem.indices
+      .filter((item) => !objetoEstruturaEquivalenteExistente(item, tabelaDestino?.indicesTodos, nome)
+        && !objetoEstruturaEquivalenteExistente(item, tabelaDestino?.restricoes, nome))
+      .map((item) => item.nome)
     const politicas = compararNomes(tabelaOrigem.politicas.filter((p) => normalizarArrayPg(p.papeis).every((papel) => papel === 'public' || catalogoDestino.papeis.has(papel))), tabelaDestino?.politicas)
     if (restricoes.length) relatorio.restricoesFaltantes[nome] = restricoes
     if (indices.length) relatorio.indicesFaltantes[nome] = indices
@@ -525,19 +573,25 @@ export function planejarOrfaos(relatorio, catalogoOrigem) {
   const tupla = (linha, colunas) => JSON.stringify(colunas.map((c) => canonico(linha[c])))
   const existentesDestino = new Map()
   const faltantesPai = new Map()
+  const chaveMapaFk = (fk) => JSON.stringify([fk.tabela_referenciada, normalizarArrayPg(fk.colunas_referenciadas)])
   for (const item of itens) {
     for (const fk of catalogoOrigem.tabelas.get(item.tabela)?.restricoes.filter((r) => r.tipo === 'f') || []) {
-      const chaveMapa = `${fk.tabela_referenciada}\0${normalizarArrayPg(fk.colunas_referenciadas).join(',')}`
+      const chaveMapa = chaveMapaFk(fk)
       if (!existentesDestino.has(chaveMapa)) {
         existentesDestino.set(chaveMapa, new Set((relatorio.dados[fk.tabela_referenciada]?.linhasDestino || []).map((l) => tupla(l, normalizarArrayPg(fk.colunas_referenciadas)))))
-        faltantesPai.set(chaveMapa, new Map())
+        faltantesPai.set(chaveMapa, {
+          tabelaRef: fk.tabela_referenciada,
+          colunasRef: normalizarArrayPg(fk.colunas_referenciadas),
+          mapa: new Map(),
+        })
       }
     }
   }
   for (const item of itens) {
-    for (const [chaveMapa, mapa] of faltantesPai) {
-      const [tabelaRef, colunasRef] = chaveMapa.split('\0')
-      if (item.tabela === tabelaRef) mapa.set(tupla(item.linha, colunasRef ? colunasRef.split(',') : []), item)
+    for (const paiInfo of faltantesPai.values()) {
+      if (item.tabela === paiInfo.tabelaRef) {
+        paiInfo.mapa.set(tupla(item.linha, paiInfo.colunasRef), item)
+      }
     }
   }
   let mudou = true
@@ -551,9 +605,9 @@ export function planejarOrfaos(relatorio, catalogoOrigem) {
         const colunas = normalizarArrayPg(fk.colunas_fk)
         if (!colunas.length || colunas.some((c) => item.linha[c] === null || item.linha[c] === undefined)) continue
         const valor = tupla(item.linha, colunas)
-        const chaveMapa = `${fk.tabela_referenciada}\0${normalizarArrayPg(fk.colunas_referenciadas).join(',')}`
+        const chaveMapa = chaveMapaFk(fk)
         if (existentesDestino.get(chaveMapa)?.has(valor)) continue
-        const pai = faltantesPai.get(chaveMapa)?.get(valor)
+        const pai = faltantesPai.get(chaveMapa)?.mapa.get(valor)
         if (!pai || pai.estado === 'orfao') { orfao = fk; break }
         if (pai.estado === 'pendente') aguardando = true
       }
@@ -575,7 +629,7 @@ export function planejarOrfaos(relatorio, catalogoOrigem) {
   for (const [tabela, dados] of Object.entries(relatorio.dados)) {
     inseriveis[tabela] = dados.linhasFaltantes.filter((linha, indice) => !chavesOrfaos.has(identidade(tabela, linha, indice)))
   }
-  return { orfaos, totalOrfaos: chavesOrfaos.size, inseriveis }
+  return { orfaos, totalOrfaos: chavesOrfaos.size, inseriveis, chavesOrfaos }
 }
 
 function ordemTabelas(catalogo) {
@@ -619,7 +673,7 @@ function definicaoColuna(coluna) {
   return sql
 }
 
-async function tentar(destino, falhas, descricao, sql, parametros = []) {
+async function tentar(destino, falhas, descricao, sql, parametros = [], opcoes = {}) {
   await destino.query('SAVEPOINT sincronizacao_item')
   try {
     const resultado = await destino.query(sql, parametros)
@@ -628,18 +682,32 @@ async function tentar(destino, falhas, descricao, sql, parametros = []) {
   } catch (erro) {
     await destino.query('ROLLBACK TO SAVEPOINT sincronizacao_item')
     await destino.query('RELEASE SAVEPOINT sincronizacao_item')
+    if (['42P07', '42710'].includes(erro.code) && opcoes.verificarEquivalente) {
+      const equivalente = await opcoes.verificarEquivalente().catch(() => false)
+      if (equivalente) {
+        opcoes.aoJaExistirEquivalente?.(erro)
+        return { rows: [], rowCount: 0, jaExistiaEquivalente: true }
+      }
+    }
     falhas.push({ item: descricao, codigo: erro.code ?? null })
     return null
   }
 }
 
-async function inserirLinhas(destino, tabela, colunas, linhas, identidadeSempre) {
-  if (!linhas.length || !colunas.length) return { inseridas: 0, orfaos: 0 }
-  let inseridas = 0
-  let pendentes = [...linhas]
-  let ultimoCodigo = null
+async function estruturaEquivalenteNoDestino(destino, tabela, itemOrigem) {
+  const catalogo = await lerCatalogo(destino)
+  const tabelaDestino = catalogo.tabelas.get(tabela)
+  return objetoEstruturaEquivalenteExistente(itemOrigem, tabelaDestino?.restricoes, tabela)
+    || objetoEstruturaEquivalenteExistente(itemOrigem, tabelaDestino?.indicesTodos, tabela)
+}
 
-  async function tentarLote(lote) {
+async function inserirLinhas(destino, tabela, colunas, linhas, identidadeSempre) {
+  if (!linhas.length || !colunas.length) return { inseridas: 0, orfaos: 0, falhas: [] }
+  let inseridas = 0
+  let pendentes = linhas.map((linha) => ({ linha, codigo: null, restricao: null }))
+
+  async function tentarLote(loteItens) {
+    const lote = loteItens.map((item) => item.linha)
     const valores = []
     const marcadores = lote.map((linha) => {
       const campos = colunas.map((coluna) => {
@@ -656,13 +724,14 @@ async function inserirLinhas(destino, tabela, colunas, linhas, identidadeSempre)
       await destino.query('RELEASE SAVEPOINT sincronizacao_lote')
       return { inseridas: resultado.rowCount, falhas: [] }
     } catch (erro) {
-      ultimoCodigo = erro.code ?? null
       await destino.query('ROLLBACK TO SAVEPOINT sincronizacao_lote')
       await destino.query('RELEASE SAVEPOINT sincronizacao_lote')
-      if (lote.length === 1) return { inseridas: 0, falhas: lote }
-      const meio = Math.ceil(lote.length / 2)
-      const esquerda = await tentarLote(lote.slice(0, meio))
-      const direita = await tentarLote(lote.slice(meio))
+      if (loteItens.length === 1) {
+        return { inseridas: 0, falhas: [{ ...loteItens[0], codigo: erro.code ?? null, restricao: erro.constraint ?? null }] }
+      }
+      const meio = Math.ceil(loteItens.length / 2)
+      const esquerda = await tentarLote(loteItens.slice(0, meio))
+      const direita = await tentarLote(loteItens.slice(meio))
       return {
         inseridas: esquerda.inseridas + direita.inseridas,
         falhas: [...esquerda.falhas, ...direita.falhas],
@@ -682,12 +751,14 @@ async function inserirLinhas(destino, tabela, colunas, linhas, identidadeSempre)
     pendentes = restantes
     if (pendentes.length && progresso === 0) break
   }
-  if (pendentes.length && ultimoCodigo !== '23503') {
-    const erro = new Error(`Não foi possível inserir ${pendentes.length} registro(s) em ${tabela}; rollback aplicado.`)
-    erro.code = ultimoCodigo
+  const naoInseriveis = pendentes.filter((item) => ['23503', '23P01'].includes(item.codigo))
+  const falhasReais = pendentes.filter((item) => !['23503', '23P01'].includes(item.codigo))
+  if (falhasReais.length) {
+    const erro = new Error(`Não foi possível inserir ${falhasReais.length} registro(s) em ${tabela}; rollback aplicado.`)
+    erro.code = falhasReais[0].codigo
     throw erro
   }
-  return { inseridas, orfaos: pendentes.length }
+  return { inseridas, orfaos: naoInseriveis.length, falhas: naoInseriveis }
 }
 
 async function executar(origem, destino, catalogoOrigem, catalogoDestino, relatorio) {
@@ -769,41 +840,88 @@ async function executar(origem, destino, catalogoOrigem, catalogoDestino, relato
       }
     }
 
-    for (const nome of ordemTabelas(catalogoOrigem)) {
-      const tabelaOrigem = catalogoOrigem.tabelas.get(nome)
-      const tabelaDestino = catalogoDestino.tabelas.get(nome)
-      const dados = relatorio.dados[nome]
-      const colunasInsercao = dados.colunasOrigem.filter((coluna) => {
-        const definicao = tabelaOrigem.colunas.find((c) => c.nome === coluna)
-        return definicao?.gerada !== 's'
-      })
-      const bloqueantes = (tabelaDestino?.colunas || []).filter((coluna) =>
-        !dados.colunasOrigem.includes(coluna.nome)
-        && coluna.obrigatoria
-        && !coluna.padrao
-        && !coluna.identidade
-        && coluna.gerada !== 's')
-      if (bloqueantes.length && plano.inseriveis[nome].length) {
-        resultado.bloqueios.push({
-          tabela: nome,
-          motivo: `colunas obrigatórias só no Neon: ${bloqueantes.map((c) => c.nome).join(', ')}`,
+    // Insere em passagens e recalcula órfãos a partir do estado real do destino.
+    // Assim, filho de pai que falhou/foi pulado vira órfão em cascata antes da
+    // validação, em vez de sobrar como faltante inserível.
+    let relatorioAtual = relatorio
+    let planoAtual = plano
+    const falhasInsercao = []
+    for (let passagem = 0; passagem < 20; passagem += 1) {
+      let progresso = 0
+      falhasInsercao.length = 0
+      for (const nome of ordemTabelas(catalogoOrigem)) {
+        const tabelaOrigem = catalogoOrigem.tabelas.get(nome)
+        const tabelaDestino = catalogoDestino.tabelas.get(nome)
+        const dados = relatorioAtual.dados[nome]
+        const colunasInsercao = dados.colunasOrigem.filter((coluna) => {
+          const definicao = tabelaOrigem.colunas.find((c) => c.nome === coluna)
+          return definicao?.gerada !== 's'
         })
-        resultado.linhasInseridas[nome] = 0
-        continue
+        const bloqueantes = (tabelaDestino?.colunas || []).filter((coluna) =>
+          !dados.colunasOrigem.includes(coluna.nome)
+          && coluna.obrigatoria
+          && !coluna.padrao
+          && !coluna.identidade
+          && coluna.gerada !== 's')
+        if (bloqueantes.length && planoAtual.inseriveis[nome].length) {
+          if (!resultado.bloqueios.some((b) => b.tabela === nome)) {
+            resultado.bloqueios.push({
+              tabela: nome,
+              motivo: `colunas obrigatórias só no Neon: ${bloqueantes.map((c) => c.nome).join(', ')}`,
+              quantidade: planoAtual.inseriveis[nome].length,
+              contabilizadoComoNaoInserivel: true,
+            })
+          }
+          resultado.linhasInseridas[nome] = resultado.linhasInseridas[nome] || 0
+          falhasInsercao.push(...planoAtual.inseriveis[nome].map((linha) => ({
+            tabela: nome, linha, codigo: 'BLOQUEIO_COLUNA_DESTINO', restricao: null,
+          })))
+          continue
+        }
+        const insercao = await inserirLinhas(
+          destino,
+          nome,
+          colunasInsercao,
+          planoAtual.inseriveis[nome],
+          tabelaOrigem.colunas.some((c) => c.identidade === 'a' && colunasInsercao.includes(c.nome)),
+        )
+        resultado.linhasInseridas[nome] = (resultado.linhasInseridas[nome] || 0) + insercao.inseridas
+        progresso += insercao.inseridas
+        falhasInsercao.push(...insercao.falhas.map((falha) => ({ tabela: nome, ...falha })))
       }
-      const insercao = await inserirLinhas(
-        destino,
-        nome,
-        colunasInsercao,
-        plano.inseriveis[nome],
-        tabelaOrigem.colunas.some((c) => c.identidade === 'a' && colunasInsercao.includes(c.nome)),
-      )
-      resultado.linhasInseridas[nome] = insercao.inseridas
-      if (insercao.orfaos) {
-        resultado.totalOrfaos += insercao.orfaos
-        resultado.orfaos.push({ tabela: nome, restricao: null, colunas: [], tabelaReferenciada: null, quantidade: insercao.orfaos, codigo: '23503' })
-      }
+      relatorioAtual = await comparar(origem, destino, catalogoOrigem, await lerCatalogo(destino))
+      planoAtual = planejarOrfaos(relatorioAtual, catalogoOrigem)
+      const inseriveisRestantes = Object.values(planoAtual.inseriveis).reduce((n, linhas) => n + linhas.length, 0)
+      if (!inseriveisRestantes || progresso === 0) break
     }
+    // Restantes tentados e rejeitados por FK/exclusão/bloqueio são não inseríveis,
+    // mesmo quando o plano inicial os considerava inseríveis por dependerem de um
+    // pai que também não entrou. Conta cada registro uma única vez.
+    const identidadeAtual = (tabela, linha, indice) => {
+      const pk = relatorioAtual.dados[tabela]?.chavePrimaria || []
+      return `${tabela}\0${pk.length ? chaveRegistro(linha, pk) : `${indice}\0${chaveRegistro(linha, relatorioAtual.dados[tabela].colunasOrigem)}`}`
+    }
+    const chavesNaoInseriveis = new Set(planoAtual.chavesOrfaos)
+    const orfaosFinais = [...planoAtual.orfaos]
+    for (const falha of falhasInsercao) {
+      const faltantes = relatorioAtual.dados[falha.tabela]?.linhasFaltantes || []
+      const indice = faltantes.findIndex((linha) => chaveRegistro(linha, relatorioAtual.dados[falha.tabela].colunasOrigem)
+        === chaveRegistro(falha.linha, relatorioAtual.dados[falha.tabela].colunasOrigem))
+      if (indice < 0) continue
+      const chave = identidadeAtual(falha.tabela, faltantes[indice], indice)
+      if (chavesNaoInseriveis.has(chave)) continue
+      chavesNaoInseriveis.add(chave)
+      const existente = orfaosFinais.find((o) => o.tabela === falha.tabela
+        && o.restricao === (falha.restricao || null) && o.codigo === falha.codigo)
+      if (existente) existente.quantidade += 1
+      else orfaosFinais.push({
+        tabela: falha.tabela, restricao: falha.restricao || null, colunas: [],
+        tabelaReferenciada: null, quantidade: 1, codigo: falha.codigo,
+      })
+    }
+    resultado.orfaos = orfaosFinais
+    resultado.totalOrfaos = chavesNaoInseriveis.size
+    resultado.faltantesInseriveisRestantes = Math.max(0, relatorioAtual.totais.faltantes - resultado.totalOrfaos)
 
     // Alinha NOT NULL somente quando é seguro: origem exige, destino permite
     // e não existe nenhum nulo no destino após inserir os faltantes. Se houver
@@ -860,9 +978,14 @@ async function executar(origem, destino, catalogoOrigem, catalogoDestino, relato
 
     for (const [nome, tabelaOrigem] of catalogoOrigem.tabelas) {
       const tabelaDestino = catalogoDestino.tabelas.get(nome)
-      const existentes = new Set((tabelaDestino?.restricoes || []).map((r) => r.nome))
       for (const restricao of tabelaOrigem.restricoes) {
-        if (existentes.has(restricao.nome)) continue
+        if (objetoEstruturaEquivalenteExistente(restricao, tabelaDestino?.restricoes, nome)
+          || objetoEstruturaEquivalenteExistente(restricao, tabelaDestino?.indicesTodos, nome)) {
+          resultado.execucoesEstrutura.push({
+            acao: 'RESTRICAO_JA_EXISTENTE_EQUIVALENTE', tabela: nome, nome: restricao.nome,
+          })
+          continue
+        }
         if (['n', 't'].includes(restricao.tipo)) continue
         if (!tabelaDestino && restricao.tipo !== 'f') continue
         await tentar(
@@ -870,15 +993,30 @@ async function executar(origem, destino, catalogoOrigem, catalogoDestino, relato
           resultado.falhasEstrutura,
           `restrição ${nome}.${restricao.nome}`,
           `ALTER TABLE ${qualificado(nome)} ADD CONSTRAINT ${citar(restricao.nome)} ${normalizarDefinicao(restricao.definicao)}`,
+          [],
+          {
+            verificarEquivalente: () => estruturaEquivalenteNoDestino(destino, nome, restricao),
+            aoJaExistirEquivalente: (erro) => resultado.execucoesEstrutura.push({
+              acao: 'RESTRICAO_JA_EXISTENTE_EQUIVALENTE', tabela: nome,
+              nome: restricao.nome, codigo: erro.code,
+            }),
+          },
         )
       }
-      const indicesExistentes = new Set((tabelaDestino?.indices || []).map((i) => i.nome))
-      for (const indice of tabelaOrigem.indices.filter((i) => !indicesExistentes.has(i.nome))) {
+      for (const indice of tabelaOrigem.indices.filter((i) =>
+        !objetoEstruturaEquivalenteExistente(i, tabelaDestino?.indicesTodos, nome)
+        && !objetoEstruturaEquivalenteExistente(i, tabelaDestino?.restricoes, nome))) {
         const sql = indice.definicao.replace(
           /^CREATE (UNIQUE )?INDEX /i,
           (_trecho, unico) => `CREATE ${unico || ''}INDEX IF NOT EXISTS `,
         )
-        await tentar(destino, resultado.falhasEstrutura, `índice ${nome}.${indice.nome}`, sql)
+        await tentar(destino, resultado.falhasEstrutura, `índice ${nome}.${indice.nome}`, sql, [], {
+          verificarEquivalente: () => estruturaEquivalenteNoDestino(destino, nome, indice),
+          aoJaExistirEquivalente: (erro) => resultado.execucoesEstrutura.push({
+            acao: 'INDICE_JA_EXISTENTE_EQUIVALENTE', tabela: nome,
+            nome: indice.nome, codigo: erro.code,
+          }),
+        })
       }
       if (tabelaOrigem.rls) {
         await tentar(
