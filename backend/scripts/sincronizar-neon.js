@@ -7,7 +7,7 @@
  */
 import { pathToFileURL } from 'node:url'
 
-export const MARCADOR = 'TEMP_SYNC_COMPLETO_V4_BACKEND_SCRIPTS_SINCRONIZAR_NEON'
+export const MARCADOR = 'TEMP_SYNC_COMPLETO_V5_BACKEND_SCRIPTS_SINCRONIZAR_NEON'
 const modo = 'executar'
 
 export function normalizarDefinicao(definicao) {
@@ -37,6 +37,32 @@ export function normalizarDefinicao(definicao) {
     resultado += ')'
   }
   return resultado
+}
+
+export function normalizarArrayPg(valor) {
+  if (Array.isArray(valor)) return valor.map((item) => String(item))
+  if (valor === null || valor === undefined || valor === '') return []
+  if (typeof valor !== 'string') return [String(valor)]
+  const texto = valor.trim()
+  if (!texto.startsWith('{') || !texto.endsWith('}')) return [texto]
+  const interno = texto.slice(1, -1)
+  if (!interno) return []
+  const itens = []
+  let atual = ''
+  let emAspas = false
+  for (let i = 0; i < interno.length; i += 1) {
+    const ch = interno[i]
+    if (emAspas) {
+      if (ch === '\\' && i + 1 < interno.length) atual += interno[++i]
+      else if (ch === '"') emAspas = false
+      else atual += ch
+    } else if (ch === '"') emAspas = true
+    else if (ch === '\\' && i + 1 < interno.length) atual += interno[++i]
+    else if (ch === ',') { itens.push(atual); atual = '' }
+    else atual += ch
+  }
+  itens.push(atual)
+  return itens
 }
 
 export function validarSincronizacao(antes, execucao, depois) {
@@ -124,9 +150,9 @@ async function lerCatalogo(cliente) {
            pg_get_constraintdef(con.oid, false) AS definicao,
            ref.relname AS tabela_referenciada, con.convalidated AS validada,
            ARRAY(SELECT a.attname FROM unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
-                 JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum ORDER BY k.ord) AS colunas_fk,
+                 JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum ORDER BY k.ord)::text[] AS colunas_fk,
            ARRAY(SELECT a.attname FROM unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord)
-                 JOIN pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum ORDER BY k.ord) AS colunas_referenciadas
+                 JOIN pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum ORDER BY k.ord)::text[] AS colunas_referenciadas
     FROM pg_constraint con
     JOIN pg_class c ON c.oid = con.conrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -148,7 +174,7 @@ async function lerCatalogo(cliente) {
   const politicas = await cliente.query(`
     SELECT c.relname AS tabela, p.polname AS nome, p.polpermissive AS permissiva,
            p.polcmd AS comando,
-           ARRAY(SELECT rolname FROM pg_roles WHERE oid = ANY(p.polroles)) AS papeis,
+           ARRAY(SELECT rolname::text FROM pg_roles WHERE oid = ANY(p.polroles))::text[] AS papeis,
            pg_get_expr(p.polqual, p.polrelid) AS usando,
            pg_get_expr(p.polwithcheck, p.polrelid) AS verificando
     FROM pg_policy p
@@ -178,7 +204,7 @@ async function lerCatalogo(cliente) {
            ARRAY(
              SELECT e.enumlabel FROM pg_enum e
              WHERE e.enumtypid = t.oid ORDER BY e.enumsortorder
-           ) AS rotulos,
+           )::text[] AS rotulos,
            format_type(t.typbasetype, t.typtypmod) AS tipo_base,
            t.typnotnull AS obrigatorio, t.typdefault AS padrao
     FROM pg_type t
@@ -200,6 +226,13 @@ async function lerCatalogo(cliente) {
     WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
     ORDER BY c.relname, papel, acl.privilege_type
   `)
+
+  for (const restricao of restricoes.rows) {
+    restricao.colunas_fk = normalizarArrayPg(restricao.colunas_fk)
+    restricao.colunas_referenciadas = normalizarArrayPg(restricao.colunas_referenciadas)
+  }
+  for (const politica of politicas.rows) politica.papeis = normalizarArrayPg(politica.papeis)
+  for (const tipo of tipos.rows) tipo.rotulos = normalizarArrayPg(tipo.rotulos)
 
   const catalogo = {
     tabelas: new Map(),
@@ -296,7 +329,7 @@ async function comparar(origem, destino, catalogoOrigem, catalogoDestino) {
     }
     const restricoes = compararNomes(tabelaOrigem.restricoes, tabelaDestino?.restricoes)
     const indices = compararNomes(tabelaOrigem.indices, tabelaDestino?.indices)
-    const politicas = compararNomes(tabelaOrigem.politicas.filter((p) => (p.papeis || ['public']).every((papel) => papel === 'public' || catalogoDestino.papeis.has(papel))), tabelaDestino?.politicas)
+    const politicas = compararNomes(tabelaOrigem.politicas.filter((p) => normalizarArrayPg(p.papeis).every((papel) => papel === 'public' || catalogoDestino.papeis.has(papel))), tabelaDestino?.politicas)
     if (restricoes.length) relatorio.restricoesFaltantes[nome] = restricoes
     if (indices.length) relatorio.indicesFaltantes[nome] = indices
     if (politicas.length) relatorio.politicasFaltantes[nome] = politicas
@@ -403,9 +436,9 @@ export function planejarOrfaos(relatorio, catalogoOrigem) {
   const faltantesPai = new Map()
   for (const item of itens) {
     for (const fk of catalogoOrigem.tabelas.get(item.tabela)?.restricoes.filter((r) => r.tipo === 'f') || []) {
-      const chaveMapa = `${fk.tabela_referenciada}\0${(fk.colunas_referenciadas || []).join(',')}`
+      const chaveMapa = `${fk.tabela_referenciada}\0${normalizarArrayPg(fk.colunas_referenciadas).join(',')}`
       if (!existentesDestino.has(chaveMapa)) {
-        existentesDestino.set(chaveMapa, new Set((relatorio.dados[fk.tabela_referenciada]?.linhasDestino || []).map((l) => tupla(l, fk.colunas_referenciadas || []))))
+        existentesDestino.set(chaveMapa, new Set((relatorio.dados[fk.tabela_referenciada]?.linhasDestino || []).map((l) => tupla(l, normalizarArrayPg(fk.colunas_referenciadas)))))
         faltantesPai.set(chaveMapa, new Map())
       }
     }
@@ -424,10 +457,10 @@ export function planejarOrfaos(relatorio, catalogoOrigem) {
       let orfao = null
       let aguardando = false
       for (const fk of fks) {
-        const colunas = fk.colunas_fk || []
+        const colunas = normalizarArrayPg(fk.colunas_fk)
         if (!colunas.length || colunas.some((c) => item.linha[c] === null || item.linha[c] === undefined)) continue
         const valor = tupla(item.linha, colunas)
-        const chaveMapa = `${fk.tabela_referenciada}\0${(fk.colunas_referenciadas || []).join(',')}`
+        const chaveMapa = `${fk.tabela_referenciada}\0${normalizarArrayPg(fk.colunas_referenciadas).join(',')}`
         if (existentesDestino.get(chaveMapa)?.has(valor)) continue
         const pai = faltantesPai.get(chaveMapa)?.get(valor)
         if (!pai || pai.estado === 'orfao') { orfao = fk; break }
@@ -445,7 +478,7 @@ export function planejarOrfaos(relatorio, catalogoOrigem) {
     chavesOrfaos.add(item.id)
     const existente = orfaos.find((o) => o.tabela === item.tabela && o.restricao === (fk?.nome || null))
     if (existente) existente.quantidade += 1
-    else orfaos.push({ tabela: item.tabela, restricao: fk?.nome || null, colunas: fk?.colunas_fk || [], tabelaReferenciada: fk?.tabela_referenciada || null, quantidade: 1 })
+    else orfaos.push({ tabela: item.tabela, restricao: fk?.nome || null, colunas: normalizarArrayPg(fk?.colunas_fk), tabelaReferenciada: fk?.tabela_referenciada || null, quantidade: 1 })
   }
   const inseriveis = {}
   for (const [tabela, dados] of Object.entries(relatorio.dados)) {
@@ -596,7 +629,7 @@ async function executar(origem, destino, catalogoOrigem, catalogoDestino, relato
     for (const nome of relatorio.tiposFaltantes) {
       const tipo = catalogoOrigem.tipos.get(nome)
       const sql = tipo.tipo === 'e'
-        ? `CREATE TYPE ${qualificado(nome)} AS ENUM (${tipo.rotulos.map((r) => `'${String(r).replaceAll("'", "''")}'`).join(', ')})`
+        ? `CREATE TYPE ${qualificado(nome)} AS ENUM (${normalizarArrayPg(tipo.rotulos).map((r) => `'${String(r).replaceAll("'", "''")}'`).join(', ')})`
         : `CREATE DOMAIN ${qualificado(nome)} AS ${tipo.tipo_base}${tipo.padrao ? ` DEFAULT ${tipo.padrao}` : ''}${tipo.obrigatorio ? ' NOT NULL' : ''}`
       await tentar(destino, resultado.falhasEstrutura, `tipo ${nome}`, sql)
     }
@@ -718,7 +751,8 @@ async function executar(origem, destino, catalogoOrigem, catalogoDestino, relato
       }
       const politicasExistentes = new Set((tabelaDestino?.politicas || []).map((p) => p.nome))
       for (const politica of tabelaOrigem.politicas.filter((p) => !politicasExistentes.has(p.nome))) {
-        const papeis = politica.papeis?.length ? politica.papeis : ['public']
+        const papeisNormalizados = normalizarArrayPg(politica.papeis)
+        const papeis = papeisNormalizados.length ? papeisNormalizados : ['public']
         if (papeis.some((papel) => papel !== 'public' && !catalogoDestino.papeis.has(papel))) {
           resultado.papeisAusentesIgnorados.push(`política ${nome}.${politica.nome}`)
           continue
