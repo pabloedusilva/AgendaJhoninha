@@ -7,7 +7,7 @@
  */
 import { pathToFileURL } from 'node:url'
 
-export const MARCADOR = 'TEMP_SYNC_COMPLETO_V5_BACKEND_SCRIPTS_SINCRONIZAR_NEON'
+export const MARCADOR = 'TEMP_SYNC_COMPLETO_V6_BACKEND_SCRIPTS_SINCRONIZAR_NEON'
 const modo = 'executar'
 
 export function normalizarDefinicao(definicao) {
@@ -65,6 +65,19 @@ export function normalizarArrayPg(valor) {
   return itens
 }
 
+export function normalizarTipoColuna(tipo) {
+  return String(tipo ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/\b(time|timestamp)(?:\(0\))?(?=\s+(?:without|with) time zone\b)/g, '$1(0)')
+    .replace(/\b(time|timestamp)(?:\(0\))?$/g, '$1(0)')
+    .replace(/\s+/g, ' ')
+}
+
+export function objetoExtensaoIgnorado(nome) {
+  return /^pg_stat_statements(?:_|$)/.test(String(nome ?? ''))
+}
+
 export function validarSincronizacao(antes, execucao, depois) {
   const erros = []
   if (depois.tabelasFaltantes.length) erros.push(`tabelas faltantes: ${depois.tabelasFaltantes.join(', ')}`)
@@ -81,6 +94,9 @@ export function validarSincronizacao(antes, execucao, depois) {
   if (depois.tiposFaltantes.length) erros.push(`tipos faltantes: ${depois.tiposFaltantes.join(', ')}`)
   if (depois.extensoesFaltantes.length) erros.push(`extensões faltantes: ${depois.extensoesFaltantes.join(', ')}`)
   if (depois.rlsFaltante?.length) erros.push(`RLS faltante: ${depois.rlsFaltante.join(', ')}`)
+  // Divergências preservadas (ex.: destino mais permissivo em NOT NULL quando há nulos,
+  // definições equivalentes e objetos extras de extensão) são reportadas, não são
+  // registros/estrutura faltantes e não devem causar rollback.
   const totalOrfaos = execucao.totalOrfaos || 0
   if (depois.totais.faltantes !== totalOrfaos) erros.push(`registros faltantes inseríveis: ${depois.totais.faltantes - totalOrfaos}`)
   if (execucao.falhasEstrutura.length) erros.push(`falhas de estrutura: ${execucao.falhasEstrutura.length}`)
@@ -129,7 +145,38 @@ async function lerCatalogo(cliente) {
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+      AND NOT EXISTS (
+        SELECT 1 FROM pg_depend dep
+        WHERE dep.classid = 'pg_class'::regclass AND dep.objid = c.oid AND dep.deptype = 'e'
+      )
     ORDER BY c.relname
+  `)
+  const objetosIgnorados = await cliente.query(`
+    SELECT c.relname AS nome,
+           CASE c.relkind WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized_view' ELSE c.relkind END AS tipo
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relkind IN ('v', 'm')
+      AND (
+        c.relname LIKE 'pg_stat_statements%'
+        OR EXISTS (
+          SELECT 1 FROM pg_depend dep
+          WHERE dep.classid = 'pg_class'::regclass AND dep.objid = c.oid AND dep.deptype = 'e'
+        )
+      )
+    UNION ALL
+    SELECT p.proname AS nome, 'function' AS tipo
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public'
+      AND (
+        p.proname LIKE 'pg_stat_statements%'
+        OR EXISTS (
+          SELECT 1 FROM pg_depend dep
+          WHERE dep.classid = 'pg_proc'::regclass AND dep.objid = p.oid AND dep.deptype = 'e'
+        )
+      )
+    ORDER BY tipo, nome
   `)
   const colunas = await cliente.query(`
     SELECT c.relname AS tabela, a.attname AS nome, a.attnum AS posicao,
@@ -240,6 +287,7 @@ async function lerCatalogo(cliente) {
     tipos: new Map(tipos.rows.map((t) => [t.nome, t])),
     extensoes: extensoes.rows.map((e) => e.nome),
     papeis: new Set(papeis.rows.map((p) => p.nome)),
+    objetosIgnorados: objetosIgnorados.rows.filter((o) => objetoExtensaoIgnorado(o.nome) || true),
   }
   for (const tabela of tabelas.rows) {
     catalogo.tabelas.set(tabela.nome, {
@@ -287,6 +335,10 @@ async function comparar(origem, destino, catalogoOrigem, catalogoDestino) {
     tabelasDestino: [...catalogoDestino.tabelas.keys()],
     tabelasFaltantes: [],
     tabelasExtrasDestino: [],
+    objetosExtensaoIgnorados: {
+      origem: catalogoOrigem.objetosIgnorados || [],
+      destino: catalogoDestino.objetosIgnorados || [],
+    },
     colunasFaltantes: {},
     diferencasColunas: {},
     restricoesFaltantes: {},
@@ -318,7 +370,9 @@ async function comparar(origem, destino, catalogoOrigem, catalogoDestino) {
       const outra = colunasDestino.get(coluna.nome)
       if (!outra) continue
       const campos = ['tipo', 'obrigatoria', 'padrao', 'identidade', 'gerada']
-        .filter((campo) => String(coluna[campo] ?? '') !== String(outra[campo] ?? ''))
+        .filter((campo) => campo === 'tipo'
+          ? normalizarTipoColuna(coluna[campo]) !== normalizarTipoColuna(outra[campo])
+          : String(coluna[campo] ?? '') !== String(outra[campo] ?? ''))
       if (campos.length) diferencas.push({ coluna: coluna.nome, campos })
     }
     if (diferencas.length) relatorio.diferencasColunas[nome] = diferencas
@@ -609,6 +663,8 @@ async function executar(origem, destino, catalogoOrigem, catalogoDestino, relato
     orfaos: [],
     totalOrfaos: 0,
     papeisAusentesIgnorados: [],
+    colunasNotNullAlinhadas: {},
+    divergenciasPreservadas: [],
   }
 
   {
@@ -708,6 +764,46 @@ async function executar(origem, destino, catalogoOrigem, catalogoDestino, relato
       if (insercao.orfaos) {
         resultado.totalOrfaos += insercao.orfaos
         resultado.orfaos.push({ tabela: nome, restricao: null, colunas: [], tabelaReferenciada: null, quantidade: insercao.orfaos, codigo: '23503' })
+      }
+    }
+
+    // Alinha NOT NULL somente quando é seguro: origem exige, destino permite
+    // e não existe nenhum nulo no destino após inserir os faltantes. Se houver
+    // nulos (ou falta de permissão), preserva e reporta sem falhar a sincronização.
+    for (const [nome, tabelaOrigem] of catalogoOrigem.tabelas) {
+      const tabelaDestino = catalogoDestino.tabelas.get(nome)
+      if (!tabelaDestino) continue
+      const destinoPorNome = new Map(tabelaDestino.colunas.map((c) => [c.nome, c]))
+      for (const coluna of tabelaOrigem.colunas) {
+        const colunaDestino = destinoPorNome.get(coluna.nome)
+        if (!coluna.obrigatoria || !colunaDestino || colunaDestino.obrigatoria) continue
+        const contagem = await destino.query(
+          `SELECT COUNT(*)::bigint AS nulos FROM ${qualificado(nome)} WHERE ${citar(coluna.nome)} IS NULL`,
+        )
+        const nulos = Number(contagem.rows[0]?.nulos || 0)
+        if (nulos > 0) {
+          resultado.divergenciasPreservadas.push({
+            tabela: nome, coluna: coluna.nome, tipo: 'not_null', nulosDestino: nulos,
+          })
+          continue
+        }
+        await destino.query('SAVEPOINT sincronizacao_not_null')
+        try {
+          await destino.query(
+            `ALTER TABLE ${qualificado(nome)} ALTER COLUMN ${citar(coluna.nome)} SET NOT NULL`,
+          )
+          await destino.query('RELEASE SAVEPOINT sincronizacao_not_null')
+          resultado.colunasNotNullAlinhadas[nome] = [
+            ...(resultado.colunasNotNullAlinhadas[nome] || []), coluna.nome,
+          ]
+        } catch (erro) {
+          await destino.query('ROLLBACK TO SAVEPOINT sincronizacao_not_null')
+          await destino.query('RELEASE SAVEPOINT sincronizacao_not_null')
+          resultado.divergenciasPreservadas.push({
+            tabela: nome, coluna: coluna.nome, tipo: 'not_null',
+            nulosDestino: 0, codigo: erro.code ?? null,
+          })
+        }
       }
     }
 
@@ -868,6 +964,8 @@ function imprimirResumo(titulo, relatorio, execucao = null, validacao = null) {
     console.log(`Falhas de estrutura: ${JSON.stringify(execucao.falhasEstrutura)}`)
     console.log(`Bloqueios: ${JSON.stringify(execucao.bloqueios)}`)
     console.log(`Órfãos pulados: ${JSON.stringify(execucao.orfaos)}`)
+    console.log(`NOT NULL alinhadas: ${JSON.stringify(execucao.colunasNotNullAlinhadas || {})}`)
+    console.log(`Divergências preservadas: ${JSON.stringify(execucao.divergenciasPreservadas || [])}`)
   }
   if (validacao) {
     console.log(
