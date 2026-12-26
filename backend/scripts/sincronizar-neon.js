@@ -1,31 +1,16 @@
 #!/usr/bin/env node
 /**
- * Executor temporário e seguro: cria somente public.avisos_clientes no Neon
- * a partir da estrutura real do Supabase e insere apenas registros ausentes.
- * Não apaga nem sobrescreve registros existentes/divergentes.
+ * Executor temporário seguro Supabase -> Neon.
+ * Cria estrutura faltante e insere somente registros ausentes.
+ * Nunca apaga nem sobrescreve divergentes/extras do Neon.
+ * Credenciais somente por DATABASE_URL e NEON_DATABASE_URL.
  */
-const TABELA = 'avisos_clientes'
-const MARCADOR = 'TEMP_SYNC_AVISOS_V2_BACKEND_SCRIPTS_SINCRONIZAR_NEON'
-const origemUrl = process.env.DATABASE_URL
-const destinoUrl = process.env.NEON_DATABASE_URL
+import { pathToFileURL } from 'node:url'
 
-console.log(`EXECUTOR_TEMPORARIO=${MARCADOR}`)
-if (process.env.SYNC_MODE !== 'incremental') {
-  console.error('ERRO: SYNC_MODE deve ser incremental; execução interrompida sem escrita.')
-  process.exit(1)
-}
-if (!origemUrl || !destinoUrl) {
-  console.error('ERRO: DATABASE_URL e NEON_DATABASE_URL são obrigatórias.')
-  process.exit(1)
-}
+export const MARCADOR = 'TEMP_SYNC_COMPLETO_V3_BACKEND_SCRIPTS_SINCRONIZAR_NEON'
+const modo = 'executar'
 
-const { default: pg } = await import('pg')
-const { Client } = pg
-const q = (identificador) => `"${String(identificador).replaceAll('"', '""')}"`
-const qualificado = (schema, nome) => `${q(schema)}.${q(nome)}`
-const literal = (valor) => `'${String(valor).replaceAll("'", "''")}'`
-
-function normalizarDefinicao(definicao) {
+export function normalizarDefinicao(definicao) {
   let resultado = ''
   let i = 0
   while (i < definicao.length) {
@@ -41,7 +26,8 @@ function normalizarDefinicao(definicao) {
       resultado += ch
       if (emString) {
         if (ch === "'") {
-          if (definicao[i + 1] === "'") { resultado += definicao[++i] } else emString = false
+          if (definicao[i + 1] === "'") resultado += definicao[++i]
+          else emString = false
         }
       } else if (ch === "'") emString = true
       else if (ch === '[') profundidade++
@@ -53,380 +39,778 @@ function normalizarDefinicao(definicao) {
   return resultado
 }
 
-async function tabelasPublicas(cliente) {
-  const { rows } = await cliente.query(`
-    SELECT c.relname AS nome
+export function validarSincronizacao(antes, execucao, depois) {
+  const erros = []
+  if (depois.tabelasFaltantes.length) erros.push(`tabelas faltantes: ${depois.tabelasFaltantes.join(', ')}`)
+  const objetos = [
+    ['colunasFaltantes', 'colunas'], ['restricoesFaltantes', 'restrições'],
+    ['indicesFaltantes', 'índices'], ['politicasFaltantes', 'políticas'],
+    ['privilegiosFaltantes', 'privilégios'],
+  ]
+  for (const [campo, rotulo] of objetos) {
+    const total = Object.values(depois[campo] || {}).reduce((n, itens) => n + itens.length, 0)
+    if (total) erros.push(`${rotulo} faltantes: ${total}`)
+  }
+  if (depois.sequenciasFaltantes.length) erros.push(`sequências faltantes: ${depois.sequenciasFaltantes.join(', ')}`)
+  if (depois.tiposFaltantes.length) erros.push(`tipos faltantes: ${depois.tiposFaltantes.join(', ')}`)
+  if (depois.extensoesFaltantes.length) erros.push(`extensões faltantes: ${depois.extensoesFaltantes.join(', ')}`)
+  if (depois.rlsFaltante?.length) erros.push(`RLS faltante: ${depois.rlsFaltante.join(', ')}`)
+  if (depois.totais.faltantes) erros.push(`registros faltantes: ${depois.totais.faltantes}`)
+  if (execucao.falhasEstrutura.length) erros.push(`falhas de estrutura: ${execucao.falhasEstrutura.length}`)
+  if (execucao.bloqueios.length) erros.push(`bloqueios: ${execucao.bloqueios.length}`)
+  const inseridas = Object.values(execucao.linhasInseridas).reduce((n, v) => n + v, 0)
+  if (inseridas !== antes.totais.faltantes) {
+    erros.push(`inseridas (${inseridas}) diferentes dos faltantes iniciais (${antes.totais.faltantes})`)
+  }
+  return erros
+}
+
+const citar = (nome) => `"${String(nome).replaceAll('"', '""')}"`
+const qualificado = (nome) => `public.${citar(nome)}`
+
+function configuracaoConexao(connectionString) {
+  const url = new URL(connectionString)
+  const local = ['localhost', '127.0.0.1', '::1'].includes(url.hostname)
+  return {
+    connectionString,
+    connectionTimeoutMillis: 20_000,
+    query_timeout: 120_000,
+    ...(local ? {} : { ssl: { rejectUnauthorized: false } }),
+  }
+}
+
+function canonico(valor) {
+  if (valor === null || valor === undefined) return null
+  if (valor instanceof Date) return { __data: valor.toISOString() }
+  if (Buffer.isBuffer(valor)) return { __bytes: valor.toString('base64') }
+  if (typeof valor === 'bigint') return { __bigint: valor.toString() }
+  if (Array.isArray(valor)) return valor.map(canonico)
+  if (typeof valor === 'object') {
+    return Object.fromEntries(
+      Object.keys(valor).sort().map((chave) => [chave, canonico(valor[chave])]),
+    )
+  }
+  return valor
+}
+
+const chaveRegistro = (registro, colunas) =>
+  JSON.stringify(colunas.map((coluna) => canonico(registro[coluna])))
+
+async function lerCatalogo(cliente) {
+  const tabelas = await cliente.query(`
+    SELECT c.relname AS nome, c.relrowsecurity AS rls, c.relforcerowsecurity AS rls_forcado
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
     ORDER BY c.relname
   `)
-  return rows.map((r) => r.nome)
-}
-
-async function contagens(cliente, tabelas) {
-  const resultado = {}
-  for (const tabela of tabelas) {
-    const { rows } = await cliente.query(
-      `SELECT count(*)::bigint AS total FROM ${qualificado('public', tabela)}`,
-    )
-    resultado[tabela] = Number(rows[0].total)
-  }
-  return resultado
-}
-
-async function estruturaTabela(cliente) {
   const colunas = await cliente.query(`
-    SELECT
-      a.attname AS nome,
-      format_type(a.atttypid, a.atttypmod) AS tipo,
-      a.attnotnull AS nao_nulo,
-      pg_get_expr(d.adbin, d.adrelid) AS padrao,
-      a.attidentity AS identidade,
-      a.attgenerated AS gerada,
-      coll.collname AS collation
-    FROM pg_attribute a
-    JOIN pg_class c ON c.oid = a.attrelid
+    SELECT c.relname AS tabela, a.attname AS nome, a.attnum AS posicao,
+           format_type(a.atttypid, a.atttypmod) AS tipo, a.attnotnull AS obrigatoria,
+           pg_get_expr(d.adbin, d.adrelid) AS padrao,
+           a.attidentity AS identidade, a.attgenerated AS gerada,
+           coll.collname AS collation
+    FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
-    LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-    LEFT JOIN pg_collation coll ON coll.oid = a.attcollation AND a.attcollation <> 0
-    WHERE n.nspname = 'public'
-      AND c.relname = $1
-      AND a.attnum > 0
-      AND NOT a.attisdropped
-    ORDER BY a.attnum
-  `, [TABELA])
-
+    JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+    LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum
+    LEFT JOIN pg_collation coll ON coll.oid = a.attcollation AND coll.collname <> 'default'
+    WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+    ORDER BY c.relname, a.attnum
+  `)
   const restricoes = await cliente.query(`
-    SELECT con.conname AS nome, con.contype AS tipo,
-           pg_get_constraintdef(con.oid, false) AS definicao
+    SELECT c.relname AS tabela, con.conname AS nome, con.contype AS tipo,
+           pg_get_constraintdef(con.oid, false) AS definicao,
+           ref.relname AS tabela_referenciada, con.convalidated AS validada
     FROM pg_constraint con
     JOIN pg_class c ON c.oid = con.conrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE n.nspname = 'public' AND c.relname = $1
-    ORDER BY CASE con.contype WHEN 'p' THEN 1 WHEN 'u' THEN 2 WHEN 'c' THEN 3 WHEN 'x' THEN 4 WHEN 'f' THEN 5 ELSE 6 END,
-             con.conname
-  `, [TABELA])
-
-  const indices = await cliente.query(`
-    SELECT i.relname AS nome, pg_get_indexdef(i.oid) AS definicao
-    FROM pg_index ix
-    JOIN pg_class t ON t.oid = ix.indrelid
-    JOIN pg_class i ON i.oid = ix.indexrelid
-    JOIN pg_namespace n ON n.oid = t.relnamespace
+    LEFT JOIN pg_class ref ON ref.oid = con.confrelid
     WHERE n.nspname = 'public'
-      AND t.relname = $1
-      AND NOT EXISTS (
-        SELECT 1 FROM pg_constraint con WHERE con.conindid = ix.indexrelid
-      )
-    ORDER BY i.relname
-  `, [TABELA])
-
-  const seguranca = await cliente.query(`
-    SELECT c.relrowsecurity AS rls, c.relforcerowsecurity AS rls_forcada
+    ORDER BY c.relname, con.conname
+  `)
+  const indices = await cliente.query(`
+    SELECT tabela.relname AS tabela, indice.relname AS nome,
+           pg_get_indexdef(indice.oid) AS definicao, i.indisunique AS unico
+    FROM pg_index i
+    JOIN pg_class indice ON indice.oid = i.indexrelid
+    JOIN pg_class tabela ON tabela.oid = i.indrelid
+    JOIN pg_namespace n ON n.oid = tabela.relnamespace
+    WHERE n.nspname = 'public'
+      AND NOT EXISTS (SELECT 1 FROM pg_constraint con WHERE con.conindid = indice.oid)
+    ORDER BY tabela.relname, indice.relname
+  `)
+  const politicas = await cliente.query(`
+    SELECT c.relname AS tabela, p.polname AS nome, p.polpermissive AS permissiva,
+           p.polcmd AS comando,
+           ARRAY(SELECT rolname FROM pg_roles WHERE oid = ANY(p.polroles)) AS papeis,
+           pg_get_expr(p.polqual, p.polrelid) AS usando,
+           pg_get_expr(p.polwithcheck, p.polrelid) AS verificando
+    FROM pg_policy p
+    JOIN pg_class c ON c.oid = p.polrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public'
+    ORDER BY c.relname, p.polname
+  `)
+  const sequencias = await cliente.query(`
+    SELECT c.relname AS nome, format_type(s.seqtypid, NULL) AS tipo,
+           s.seqstart AS inicio, s.seqincrement AS incremento,
+           s.seqmin AS minimo, s.seqmax AS maximo, s.seqcache AS cache,
+           s.seqcycle AS ciclica,
+           tabela.relname AS tabela_dona, atributo.attname AS coluna_dona
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE n.nspname = 'public' AND c.relname = $1
-  `, [TABELA])
-
-  const politicas = await cliente.query(`
-    SELECT policyname AS nome, permissive, roles, cmd, qual, with_check
-    FROM pg_policies
-    WHERE schemaname = 'public' AND tablename = $1
-    ORDER BY policyname
-  `, [TABELA])
-
-  const sequencias = await cliente.query(`
-    SELECT
-      seq.relname AS nome,
-      col.attname AS coluna,
-      pg_get_serial_sequence(format('%I.%I', 'public', $1::text), col.attname) AS sequencia_qualificada,
-      s.seqtypid::regtype::text AS tipo,
-      s.seqstart AS inicio,
-      s.seqincrement AS incremento,
-      s.seqmin AS minimo,
-      s.seqmax AS maximo,
-      s.seqcache AS cache,
-      s.seqcycle AS ciclo
-    FROM pg_depend dep
-    JOIN pg_class seq ON seq.oid = dep.objid AND seq.relkind = 'S'
-    JOIN pg_class tab ON tab.oid = dep.refobjid
-    JOIN pg_namespace n ON n.oid = tab.relnamespace
-    JOIN pg_attribute col ON col.attrelid = tab.oid AND col.attnum = dep.refobjsubid
-    JOIN pg_sequence s ON s.seqrelid = seq.oid
-    WHERE n.nspname = 'public'
-      AND tab.relname = $1
-      AND dep.deptype = 'a'
-      AND col.attidentity = ''
-    ORDER BY seq.relname
-  `, [TABELA])
-
+    JOIN pg_sequence s ON s.seqrelid = c.oid
+    LEFT JOIN pg_depend dep ON dep.objid = c.oid AND dep.deptype IN ('a', 'i')
+    LEFT JOIN pg_class tabela ON tabela.oid = dep.refobjid
+    LEFT JOIN pg_attribute atributo
+      ON atributo.attrelid = dep.refobjid AND atributo.attnum = dep.refobjsubid
+    WHERE n.nspname = 'public' AND c.relkind = 'S'
+    ORDER BY c.relname
+  `)
+  const tipos = await cliente.query(`
+    SELECT t.typname AS nome, t.typtype AS tipo,
+           ARRAY(
+             SELECT e.enumlabel FROM pg_enum e
+             WHERE e.enumtypid = t.oid ORDER BY e.enumsortorder
+           ) AS rotulos,
+           format_type(t.typbasetype, t.typtypmod) AS tipo_base,
+           t.typnotnull AS obrigatorio, t.typdefault AS padrao
+    FROM pg_type t
+    JOIN pg_namespace n ON n.oid = t.typnamespace
+    WHERE n.nspname = 'public' AND t.typtype IN ('e', 'd')
+    ORDER BY t.typname
+  `)
+  const extensoes = await cliente.query(
+    `SELECT extname AS nome FROM pg_extension WHERE extname IN ('pgcrypto', 'btree_gist') ORDER BY extname`,
+  )
+  const papeis = await cliente.query(`SELECT rolname AS nome FROM pg_roles ORDER BY rolname`)
   const privilegios = await cliente.query(`
-    SELECT
-      CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(acl.grantee) END AS papel,
-      acl.privilege_type AS privilegio,
-      acl.is_grantable AS concedivel
+    SELECT c.relname AS tabela,
+           CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(acl.grantee) END AS papel,
+           acl.privilege_type AS privilegio, acl.is_grantable AS concedivel
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl, acldefault('r', c.relowner))) acl
-    WHERE n.nspname = 'public' AND c.relname = $1
-    ORDER BY papel, privilegio
-  `, [TABELA])
+    WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+    ORDER BY c.relname, papel, acl.privilege_type
+  `)
 
-  return {
-    colunas: colunas.rows,
-    restricoes: restricoes.rows,
-    indices: indices.rows,
-    rls: seguranca.rows[0]?.rls ?? false,
-    rlsForcada: seguranca.rows[0]?.rls_forcada ?? false,
-    politicas: politicas.rows,
-    sequencias: sequencias.rows,
-    privilegios: privilegios.rows,
+  const catalogo = {
+    tabelas: new Map(),
+    sequencias: new Map(sequencias.rows.map((s) => [s.nome, s])),
+    tipos: new Map(tipos.rows.map((t) => [t.nome, t])),
+    extensoes: extensoes.rows.map((e) => e.nome),
+    papeis: new Set(papeis.rows.map((p) => p.nome)),
   }
+  for (const tabela of tabelas.rows) {
+    catalogo.tabelas.set(tabela.nome, {
+      ...tabela,
+      colunas: [],
+      restricoes: [],
+      indices: [],
+      politicas: [],
+      privilegios: [],
+    })
+  }
+  for (const coluna of colunas.rows) catalogo.tabelas.get(coluna.tabela)?.colunas.push(coluna)
+  for (const restricao of restricoes.rows) {
+    catalogo.tabelas.get(restricao.tabela)?.restricoes.push(restricao)
+  }
+  for (const indice of indices.rows) catalogo.tabelas.get(indice.tabela)?.indices.push(indice)
+  for (const politica of politicas.rows) {
+    catalogo.tabelas.get(politica.tabela)?.politicas.push(politica)
+  }
+  for (const privilegio of privilegios.rows) {
+    catalogo.tabelas.get(privilegio.tabela)?.privilegios.push(privilegio)
+  }
+  return catalogo
 }
 
-function definicaoColuna(coluna, incluirPadrao = true) {
-  let sql = `${q(coluna.nome)} ${coluna.tipo}`
-  if (coluna.collation && coluna.collation !== 'default') sql += ` COLLATE ${q(coluna.collation)}`
-  if (coluna.identidade === 'a') sql += ' GENERATED ALWAYS AS IDENTITY'
+function chavePrimaria(tabela) {
+  const restricao = tabela.restricoes.find((r) => r.tipo === 'p')
+  if (!restricao) return []
+  const trecho = restricao.definicao.match(/\(([^)]+)\)/)?.[1] || ''
+  return trecho.split(',').map((c) => c.trim().replace(/^"|"$/g, '')).filter(Boolean)
+}
+
+async function lerLinhas(cliente, tabela, colunas) {
+  if (!colunas.length) return []
+  const resultado = await cliente.query(
+    `SELECT ${colunas.map(citar).join(', ')} FROM ${qualificado(tabela)}`,
+  )
+  return resultado.rows
+}
+
+async function comparar(origem, destino, catalogoOrigem, catalogoDestino) {
+  const relatorio = {
+    modo,
+    tabelasOrigem: [...catalogoOrigem.tabelas.keys()],
+    tabelasDestino: [...catalogoDestino.tabelas.keys()],
+    tabelasFaltantes: [],
+    tabelasExtrasDestino: [],
+    colunasFaltantes: {},
+    diferencasColunas: {},
+    restricoesFaltantes: {},
+    indicesFaltantes: {},
+    politicasFaltantes: {},
+    privilegiosFaltantes: {},
+    rlsFaltante: [],
+    diferencasEstrutura: {},
+    sequenciasFaltantes: [...catalogoOrigem.sequencias.keys()]
+      .filter((nome) => !catalogoDestino.sequencias.has(nome)),
+    tiposFaltantes: [...catalogoOrigem.tipos.keys()]
+      .filter((nome) => !catalogoDestino.tipos.has(nome)),
+    extensoesFaltantes: catalogoOrigem.extensoes
+      .filter((nome) => !catalogoDestino.extensoes.includes(nome)),
+    dados: {},
+    totais: { faltantes: 0, divergentes: 0, extrasDestino: 0 },
+  }
+
+  for (const [nome, tabelaOrigem] of catalogoOrigem.tabelas) {
+    const tabelaDestino = catalogoDestino.tabelas.get(nome)
+    if (!tabelaDestino) relatorio.tabelasFaltantes.push(nome)
+
+    const colunasDestino = new Map((tabelaDestino?.colunas || []).map((c) => [c.nome, c]))
+    const faltantes = tabelaOrigem.colunas.filter((c) => !colunasDestino.has(c.nome))
+    if (faltantes.length) relatorio.colunasFaltantes[nome] = faltantes.map((c) => c.nome)
+
+    const diferencas = []
+    for (const coluna of tabelaOrigem.colunas) {
+      const outra = colunasDestino.get(coluna.nome)
+      if (!outra) continue
+      const campos = ['tipo', 'obrigatoria', 'padrao', 'identidade', 'gerada']
+        .filter((campo) => String(coluna[campo] ?? '') !== String(outra[campo] ?? ''))
+      if (campos.length) diferencas.push({ coluna: coluna.nome, campos })
+    }
+    if (diferencas.length) relatorio.diferencasColunas[nome] = diferencas
+
+    const compararNomes = (origemItens, destinoItens) => {
+      const existentes = new Set((destinoItens || []).map((item) => item.nome))
+      return origemItens.filter((item) => !existentes.has(item.nome)).map((item) => item.nome)
+    }
+    const restricoes = compararNomes(tabelaOrigem.restricoes, tabelaDestino?.restricoes)
+    const indices = compararNomes(tabelaOrigem.indices, tabelaDestino?.indices)
+    const politicas = compararNomes(tabelaOrigem.politicas.filter((p) => (p.papeis || ['public']).every((papel) => papel === 'public' || catalogoDestino.papeis.has(papel))), tabelaDestino?.politicas)
+    if (restricoes.length) relatorio.restricoesFaltantes[nome] = restricoes
+    if (indices.length) relatorio.indicesFaltantes[nome] = indices
+    if (politicas.length) relatorio.politicasFaltantes[nome] = politicas
+    const chavePrivilegio = (p) => `${p.papel}:${p.privilegio}:${p.concedivel ? 'grant' : 'simples'}`
+    const privilegiosDestino = new Set((tabelaDestino?.privilegios || []).map(chavePrivilegio))
+    const privilegios = tabelaOrigem.privilegios
+      .filter((p) => (p.papel === 'PUBLIC' || catalogoDestino.papeis.has(p.papel)) && !privilegiosDestino.has(chavePrivilegio(p)))
+      .map(chavePrivilegio)
+    if (privilegios.length) relatorio.privilegiosFaltantes[nome] = privilegios
+    if ((tabelaOrigem.rls && !tabelaDestino?.rls) || (tabelaOrigem.rls_forcado && !tabelaDestino?.rls_forcado)) {
+      relatorio.rlsFaltante.push(nome)
+    }
+    const diferencasEstrutura = []
+    const compararDefinicoes = (rotulo, itensOrigem, itensDestino) => {
+      const mapa = new Map((itensDestino || []).map((item) => [item.nome, item.definicao]))
+      for (const item of itensOrigem) {
+        if (mapa.has(item.nome) && normalizarDefinicao(item.definicao) !== normalizarDefinicao(mapa.get(item.nome))) {
+          diferencasEstrutura.push(`${rotulo}:${item.nome}`)
+        }
+      }
+    }
+    compararDefinicoes('restricao', tabelaOrigem.restricoes, tabelaDestino?.restricoes)
+    compararDefinicoes('indice', tabelaOrigem.indices, tabelaDestino?.indices)
+    if (diferencasEstrutura.length) relatorio.diferencasEstrutura[nome] = diferencasEstrutura
+
+    const nomesOrigem = tabelaOrigem.colunas.map((c) => c.nome)
+    const comuns = tabelaDestino
+      ? nomesOrigem.filter((coluna) => colunasDestino.has(coluna))
+      : nomesOrigem
+    const linhasOrigem = await lerLinhas(origem, nome, nomesOrigem)
+    const linhasDestino = tabelaDestino ? await lerLinhas(destino, nome, comuns) : []
+    const pk = chavePrimaria(tabelaOrigem)
+    let faltantesDados = []
+    let divergentes = 0
+    let extras = 0
+
+    if (pk.length) {
+      const mapaDestino = new Map(
+        linhasDestino.map((linha) => [chaveRegistro(linha, pk), linha]),
+      )
+      const chavesOrigem = new Set()
+      for (const linha of linhasOrigem) {
+        const chave = chaveRegistro(linha, pk)
+        chavesOrigem.add(chave)
+        const existente = mapaDestino.get(chave)
+        if (!existente) faltantesDados.push(linha)
+        else if (chaveRegistro(linha, comuns) !== chaveRegistro(existente, comuns)) {
+          divergentes += 1
+        }
+      }
+      extras = linhasDestino.filter((linha) => !chavesOrigem.has(chaveRegistro(linha, pk))).length
+    } else {
+      const contagemDestino = new Map()
+      for (const linha of linhasDestino) {
+        const chave = chaveRegistro(linha, comuns)
+        contagemDestino.set(chave, (contagemDestino.get(chave) || 0) + 1)
+      }
+      for (const linha of linhasOrigem) {
+        const chave = chaveRegistro(linha, comuns)
+        const quantidade = contagemDestino.get(chave) || 0
+        if (quantidade > 0) contagemDestino.set(chave, quantidade - 1)
+        else faltantesDados.push(linha)
+      }
+      extras = [...contagemDestino.values()].reduce((total, valor) => total + valor, 0)
+    }
+
+    relatorio.dados[nome] = {
+      origem: linhasOrigem.length,
+      destino: linhasDestino.length,
+      faltantes: faltantesDados.length,
+      divergentes,
+      extrasDestino: extras,
+      chavePrimaria: pk,
+      colunasComuns: comuns,
+      colunasOrigem: nomesOrigem,
+      linhasFaltantes: faltantesDados,
+    }
+    relatorio.totais.faltantes += faltantesDados.length
+    relatorio.totais.divergentes += divergentes
+    relatorio.totais.extrasDestino += extras
+  }
+
+  relatorio.tabelasExtrasDestino = [...catalogoDestino.tabelas.keys()]
+    .filter((nome) => !catalogoOrigem.tabelas.has(nome))
+  return relatorio
+}
+
+function ordemTabelas(catalogo) {
+  const dependencias = new Map()
+  for (const [nome, tabela] of catalogo.tabelas) {
+    dependencias.set(
+      nome,
+      new Set(
+        tabela.restricoes
+          .filter((r) => r.tipo === 'f' && r.tabela_referenciada && r.tabela_referenciada !== nome)
+          .map((r) => r.tabela_referenciada),
+      ),
+    )
+  }
+  const ordem = []
+  const restantes = new Set(catalogo.tabelas.keys())
+  while (restantes.size) {
+    const prontas = [...restantes]
+      .filter((nome) => [...dependencias.get(nome)].every((dep) => !restantes.has(dep)))
+      .sort()
+    if (!prontas.length) {
+      ordem.push(...[...restantes].sort())
+      break
+    }
+    for (const nome of prontas) {
+      ordem.push(nome)
+      restantes.delete(nome)
+    }
+  }
+  return ordem
+}
+
+function definicaoColuna(coluna) {
+  let sql = `${citar(coluna.nome)} ${coluna.tipo}`
+  if (coluna.collation) sql += ` COLLATE ${citar(coluna.collation)}`
+  if (coluna.gerada === 's') sql += ` GENERATED ALWAYS AS (${coluna.padrao}) STORED`
+  else if (coluna.identidade === 'a') sql += ' GENERATED ALWAYS AS IDENTITY'
   else if (coluna.identidade === 'd') sql += ' GENERATED BY DEFAULT AS IDENTITY'
-  else if (coluna.gerada === 's' && coluna.padrao) sql += ` GENERATED ALWAYS AS (${coluna.padrao}) STORED`
-  else if (incluirPadrao && coluna.padrao) sql += ` DEFAULT (${coluna.padrao})`
-  if (coluna.nao_nulo) sql += ' NOT NULL'
+  else if (coluna.padrao) sql += ` DEFAULT (${normalizarDefinicao(coluna.padrao)})`
+  if (coluna.obrigatoria) sql += ' NOT NULL'
   return sql
 }
 
-async function garantirSequencias(destino, estrutura) {
-  for (const seq of estrutura.sequencias) {
-    await destino.query(`
-      CREATE SEQUENCE IF NOT EXISTS ${qualificado('public', seq.nome)}
-      AS ${seq.tipo}
-      START WITH ${Number(seq.inicio)}
-      INCREMENT BY ${Number(seq.incremento)}
-      MINVALUE ${Number(seq.minimo)}
-      MAXVALUE ${Number(seq.maximo)}
-      CACHE ${Number(seq.cache)}
-      ${seq.ciclo ? 'CYCLE' : 'NO CYCLE'}
-    `)
-  }
-}
-
-async function garantirTabela(destino, estrutura) {
-  const existe = await destino.query(
-    `SELECT to_regclass($1) IS NOT NULL AS existe`,
-    [`public.${TABELA}`],
-  )
-  if (existe.rows[0].existe) return false
-
-  await garantirSequencias(destino, estrutura)
-  const partes = estrutura.colunas.map((c) => definicaoColuna(c))
-  for (const restricao of estrutura.restricoes.filter((r) => !['f', 'n', 't'].includes(r.tipo))) {
-    partes.push(`CONSTRAINT ${q(restricao.nome)} ${normalizarDefinicao(restricao.definicao)}`)
-  }
-  await destino.query(`CREATE TABLE ${qualificado('public', TABELA)} (${partes.join(', ')})`)
-
-  for (const restricao of estrutura.restricoes.filter((r) => r.tipo === 'f')) {
-    await destino.query(
-      `ALTER TABLE ${qualificado('public', TABELA)} ADD CONSTRAINT ${q(restricao.nome)} ${normalizarDefinicao(restricao.definicao)}`,
-    )
-  }
-  for (const seq of estrutura.sequencias) {
-    await destino.query(
-      `ALTER SEQUENCE ${qualificado('public', seq.nome)} OWNED BY ${qualificado('public', TABELA)}.${q(seq.coluna)}`,
-    )
-  }
-  for (const indice of estrutura.indices) {
-    const definicao = indice.definicao.replace(
-      /^CREATE (UNIQUE )?INDEX /i,
-      (_m, unico) => `CREATE ${unico ?? ''}INDEX IF NOT EXISTS `,
-    )
-    await destino.query(definicao)
-  }
-  await destino.query(
-    `ALTER TABLE ${qualificado('public', TABELA)} ${estrutura.rls ? 'ENABLE' : 'DISABLE'} ROW LEVEL SECURITY`,
-  )
-  await destino.query(
-    `ALTER TABLE ${qualificado('public', TABELA)} ${estrutura.rlsForcada ? 'FORCE' : 'NO FORCE'} ROW LEVEL SECURITY`,
-  )
-  for (const politica of estrutura.politicas) {
-    const papeis = (politica.roles ?? ['public'])
-      .map((papel) => (papel === 'public' ? 'PUBLIC' : q(papel)))
-      .join(', ')
-    let sql = `CREATE POLICY ${q(politica.nome)} ON ${qualificado('public', TABELA)}`
-    sql += ` AS ${politica.permissive === 'RESTRICTIVE' ? 'RESTRICTIVE' : 'PERMISSIVE'}`
-    sql += ` FOR ${politica.cmd} TO ${papeis}`
-    if (politica.qual) sql += ` USING (${politica.qual})`
-    if (politica.with_check) sql += ` WITH CHECK (${politica.with_check})`
-    await destino.query(sql)
-  }
-  // Tabela recém-criada: aplicar privilégios da origem sem revogar nada preexistente.
-  for (const item of estrutura.privilegios) {
-    if (item.papel === 'PUBLIC') {
-      await destino.query(
-        `GRANT ${item.privilegio} ON TABLE ${qualificado('public', TABELA)} TO PUBLIC${item.concedivel ? ' WITH GRANT OPTION' : ''}`,
-      )
-      continue
-    }
-    const papelExiste = await destino.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [item.papel])
-    if (papelExiste.rowCount === 0) continue
-    await destino.query(
-      `GRANT ${item.privilegio} ON TABLE ${qualificado('public', TABELA)} TO ${q(item.papel)}${item.concedivel ? ' WITH GRANT OPTION' : ''}`,
-    )
-  }
-  return true
-}
-
-function canonico(valor) {
-  if (valor instanceof Date) return valor.toISOString()
-  if (Array.isArray(valor)) return valor.map(canonico)
-  if (valor && typeof valor === 'object') {
-    return Object.fromEntries(Object.entries(valor).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, canonico(v)]))
-  }
-  return valor
-}
-
-async function executar() {
-  const origem = new Client({ connectionString: origemUrl })
-  const destino = new Client({ connectionString: destinoUrl })
-  let transacaoDestino = false
-
+async function tentar(destino, falhas, descricao, sql, parametros = []) {
+  await destino.query('SAVEPOINT sincronizacao_item')
   try {
-    await origem.connect()
-    await destino.connect()
-    await origem.query('BEGIN TRANSACTION READ ONLY')
-    await destino.query('BEGIN')
-    transacaoDestino = true
-    await destino.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`agenda-jhoninha-${TABELA}-neon`])
+    const resultado = await destino.query(sql, parametros)
+    await destino.query('RELEASE SAVEPOINT sincronizacao_item')
+    return resultado
+  } catch (erro) {
+    await destino.query('ROLLBACK TO SAVEPOINT sincronizacao_item')
+    await destino.query('RELEASE SAVEPOINT sincronizacao_item')
+    falhas.push({ item: descricao, codigo: erro.code ?? null })
+    return null
+  }
+}
 
-    const tabelasOrigem = await tabelasPublicas(origem)
-    const tabelasDestinoAntes = await tabelasPublicas(destino)
-    if (tabelasOrigem.length !== 15 || !tabelasOrigem.includes(TABELA)) {
-      throw new Error(`Origem inesperada: ${tabelasOrigem.length} tabelas públicas; esperado 15 incluindo ${TABELA}.`)
-    }
+async function inserirLinhas(destino, tabela, colunas, linhas, identidadeSempre) {
+  if (!linhas.length || !colunas.length) return 0
+  let inseridas = 0
+  let pendentes = [...linhas]
+  let ultimoCodigo = null
 
-    const estrutura = await estruturaTabela(origem)
-    if (estrutura.colunas.length === 0) throw new Error(`Estrutura de ${TABELA} não encontrada na origem.`)
-
-    const colunas = estrutura.colunas.map((c) => c.nome)
-    const pk = estrutura.restricoes.find((r) => r.tipo === 'p')
-    if (!pk) throw new Error(`${TABELA} sem chave primária na origem; inserção segura interrompida.`)
-
-    const registrosOrigem = await origem.query(
-      `SELECT ${colunas.map(q).join(', ')} FROM ${qualificado('public', TABELA)}`,
-    )
-    const contagensOrigem = await contagens(origem, tabelasOrigem)
-    const contagensDestinoAntes = await contagens(destino, tabelasDestinoAntes)
-
-    const tabelaCriada = await garantirTabela(destino, estrutura)
-
-    const existentes = await destino.query(
-      `SELECT ${colunas.map(q).join(', ')} FROM ${qualificado('public', TABELA)}`,
-    )
-    const porIdDestino = new Map(existentes.rows.map((r) => [String(r.id), r]))
-    let divergentesPreservados = 0
-    for (const registro of registrosOrigem.rows) {
-      const atual = porIdDestino.get(String(registro.id))
-      if (atual && JSON.stringify(canonico(atual)) !== JSON.stringify(canonico(registro))) {
-        divergentesPreservados += 1
+  async function tentarLote(lote) {
+    const valores = []
+    const marcadores = lote.map((linha) => {
+      const campos = colunas.map((coluna) => {
+        valores.push(linha[coluna])
+        return `$${valores.length}`
+      })
+      return `(${campos.join(', ')})`
+    })
+    const sobrescrever = identidadeSempre ? ' OVERRIDING SYSTEM VALUE' : ''
+    const sql = `INSERT INTO ${qualificado(tabela)} (${colunas.map(citar).join(', ')})${sobrescrever} VALUES ${marcadores.join(', ')} ON CONFLICT DO NOTHING`
+    await destino.query('SAVEPOINT sincronizacao_lote')
+    try {
+      const resultado = await destino.query(sql, valores)
+      await destino.query('RELEASE SAVEPOINT sincronizacao_lote')
+      return { inseridas: resultado.rowCount, falhas: [] }
+    } catch (erro) {
+      ultimoCodigo = erro.code ?? null
+      await destino.query('ROLLBACK TO SAVEPOINT sincronizacao_lote')
+      await destino.query('RELEASE SAVEPOINT sincronizacao_lote')
+      if (lote.length === 1) return { inseridas: 0, falhas: lote }
+      const meio = Math.ceil(lote.length / 2)
+      const esquerda = await tentarLote(lote.slice(0, meio))
+      const direita = await tentarLote(lote.slice(meio))
+      return {
+        inseridas: esquerda.inseridas + direita.inseridas,
+        falhas: [...esquerda.falhas, ...direita.falhas],
       }
     }
+  }
 
-    let inseridos = 0
-    if (registrosOrigem.rows.length > 0) {
-      const placeholders = colunas.map((_, i) => `$${i + 1}`).join(', ')
-      const sql = `
-        INSERT INTO ${qualificado('public', TABELA)} (${colunas.map(q).join(', ')})
-        VALUES (${placeholders})
-        ON CONFLICT DO NOTHING
-      `
-      for (const registro of registrosOrigem.rows) {
-        const resultado = await destino.query(sql, colunas.map((c) => registro[c]))
-        inseridos += resultado.rowCount
-      }
+  for (let passagem = 0; passagem <= pendentes.length && pendentes.length; passagem += 1) {
+    const restantes = []
+    let progresso = 0
+    for (let inicio = 0; inicio < pendentes.length; inicio += 100) {
+      const resultado = await tentarLote(pendentes.slice(inicio, inicio + 100))
+      inseridas += resultado.inseridas
+      progresso += resultado.inseridas
+      restantes.push(...resultado.falhas)
     }
+    pendentes = restantes
+    if (pendentes.length && progresso === 0) break
+  }
+  if (pendentes.length) {
+    const erro = new Error(`Não foi possível inserir ${pendentes.length} registro(s) em ${tabela}; rollback aplicado.`)
+    erro.code = ultimoCodigo
+    throw erro
+  }
+  return inseridas
+}
 
-    for (const seq of estrutura.sequencias) {
-      const maximo = await destino.query(
-        `SELECT max(${q(seq.coluna)}) AS maximo FROM ${qualificado('public', TABELA)}`,
+async function executar(origem, destino, catalogoOrigem, catalogoDestino, relatorio) {
+  const resultado = {
+    tabelasCriadas: [],
+    colunasCriadas: {},
+    linhasInseridas: {},
+    falhasEstrutura: [],
+    bloqueios: [],
+    papeisAusentesIgnorados: [],
+  }
+
+  {
+    await destino.query(`SELECT pg_advisory_xact_lock(hashtext('agendajhoninha-sincronizar-neon'))`)
+
+    for (const nome of relatorio.extensoesFaltantes) {
+      await tentar(
+        destino,
+        resultado.falhasEstrutura,
+        `extensão ${nome}`,
+        `CREATE EXTENSION IF NOT EXISTS ${citar(nome)}`,
       )
-      if (maximo.rows[0].maximo !== null) {
-        await destino.query(
-          `SELECT setval($1::regclass, $2::bigint, true)`,
-          [`public.${seq.nome}`, String(maximo.rows[0].maximo)],
+    }
+
+    for (const nome of relatorio.tiposFaltantes) {
+      const tipo = catalogoOrigem.tipos.get(nome)
+      const sql = tipo.tipo === 'e'
+        ? `CREATE TYPE ${qualificado(nome)} AS ENUM (${tipo.rotulos.map((r) => `'${String(r).replaceAll("'", "''")}'`).join(', ')})`
+        : `CREATE DOMAIN ${qualificado(nome)} AS ${tipo.tipo_base}${tipo.padrao ? ` DEFAULT ${tipo.padrao}` : ''}${tipo.obrigatorio ? ' NOT NULL' : ''}`
+      await tentar(destino, resultado.falhasEstrutura, `tipo ${nome}`, sql)
+    }
+
+    for (const nome of relatorio.sequenciasFaltantes) {
+      const s = catalogoOrigem.sequencias.get(nome)
+      await tentar(
+        destino,
+        resultado.falhasEstrutura,
+        `sequência ${nome}`,
+        `CREATE SEQUENCE IF NOT EXISTS ${qualificado(nome)} AS ${s.tipo} START WITH ${s.inicio} INCREMENT BY ${s.incremento} MINVALUE ${s.minimo} MAXVALUE ${s.maximo} CACHE ${s.cache} ${s.ciclica ? 'CYCLE' : 'NO CYCLE'}`,
+      )
+    }
+
+    for (const nome of ordemTabelas(catalogoOrigem)) {
+      const tabelaOrigem = catalogoOrigem.tabelas.get(nome)
+      const tabelaDestino = catalogoDestino.tabelas.get(nome)
+      if (!tabelaDestino) {
+        const colunas = tabelaOrigem.colunas.map(definicaoColuna)
+        const restricoes = tabelaOrigem.restricoes
+          .filter((r) => !['f', 'n', 't'].includes(r.tipo))
+          .map((r) => `CONSTRAINT ${citar(r.nome)} ${normalizarDefinicao(r.definicao)}`)
+        const criado = await tentar(
+          destino,
+          resultado.falhasEstrutura,
+          `tabela ${nome}`,
+          `CREATE TABLE IF NOT EXISTS ${qualificado(nome)} (${[...colunas, ...restricoes].join(', ')})`,
+        )
+        if (criado) resultado.tabelasCriadas.push(nome)
+      } else {
+        const existentes = new Set(tabelaDestino.colunas.map((c) => c.nome))
+        for (const coluna of tabelaOrigem.colunas.filter((c) => !existentes.has(c.nome))) {
+          const criada = await tentar(
+            destino,
+            resultado.falhasEstrutura,
+            `coluna ${nome}.${coluna.nome}`,
+            `ALTER TABLE ${qualificado(nome)} ADD COLUMN IF NOT EXISTS ${definicaoColuna(coluna)}`,
+          )
+          if (criada) {
+            resultado.colunasCriadas[nome] = [...(resultado.colunasCriadas[nome] || []), coluna.nome]
+          }
+        }
+      }
+    }
+
+    for (const nome of ordemTabelas(catalogoOrigem)) {
+      const tabelaOrigem = catalogoOrigem.tabelas.get(nome)
+      const tabelaDestino = catalogoDestino.tabelas.get(nome)
+      const dados = relatorio.dados[nome]
+      const colunasInsercao = dados.colunasOrigem.filter((coluna) => {
+        const definicao = tabelaOrigem.colunas.find((c) => c.nome === coluna)
+        return definicao?.gerada !== 's'
+      })
+      const bloqueantes = (tabelaDestino?.colunas || []).filter((coluna) =>
+        !dados.colunasOrigem.includes(coluna.nome)
+        && coluna.obrigatoria
+        && !coluna.padrao
+        && !coluna.identidade
+        && coluna.gerada !== 's')
+      if (bloqueantes.length && dados.linhasFaltantes.length) {
+        resultado.bloqueios.push({
+          tabela: nome,
+          motivo: `colunas obrigatórias só no Neon: ${bloqueantes.map((c) => c.nome).join(', ')}`,
+        })
+        resultado.linhasInseridas[nome] = 0
+        continue
+      }
+      resultado.linhasInseridas[nome] = await inserirLinhas(
+        destino,
+        nome,
+        colunasInsercao,
+        dados.linhasFaltantes,
+        tabelaOrigem.colunas.some((c) => c.identidade === 'a' && colunasInsercao.includes(c.nome)),
+      )
+    }
+
+    for (const [nome, tabelaOrigem] of catalogoOrigem.tabelas) {
+      const tabelaDestino = catalogoDestino.tabelas.get(nome)
+      const existentes = new Set((tabelaDestino?.restricoes || []).map((r) => r.nome))
+      for (const restricao of tabelaOrigem.restricoes) {
+        if (existentes.has(restricao.nome)) continue
+        if (['n', 't'].includes(restricao.tipo)) continue
+        if (!tabelaDestino && restricao.tipo !== 'f') continue
+        await tentar(
+          destino,
+          resultado.falhasEstrutura,
+          `restrição ${nome}.${restricao.nome}`,
+          `ALTER TABLE ${qualificado(nome)} ADD CONSTRAINT ${citar(restricao.nome)} ${normalizarDefinicao(restricao.definicao)}`,
+        )
+      }
+      const indicesExistentes = new Set((tabelaDestino?.indices || []).map((i) => i.nome))
+      for (const indice of tabelaOrigem.indices.filter((i) => !indicesExistentes.has(i.nome))) {
+        const sql = indice.definicao.replace(
+          /^CREATE (UNIQUE )?INDEX /i,
+          (_trecho, unico) => `CREATE ${unico || ''}INDEX IF NOT EXISTS `,
+        )
+        await tentar(destino, resultado.falhasEstrutura, `índice ${nome}.${indice.nome}`, sql)
+      }
+      if (tabelaOrigem.rls) {
+        await tentar(
+          destino,
+          resultado.falhasEstrutura,
+          `RLS ${nome}`,
+          `ALTER TABLE ${qualificado(nome)} ENABLE ROW LEVEL SECURITY`,
+        )
+      }
+      if (tabelaOrigem.rls_forcado) {
+        await tentar(
+          destino,
+          resultado.falhasEstrutura,
+          `RLS forçado ${nome}`,
+          `ALTER TABLE ${qualificado(nome)} FORCE ROW LEVEL SECURITY`,
+        )
+      }
+      const politicasExistentes = new Set((tabelaDestino?.politicas || []).map((p) => p.nome))
+      for (const politica of tabelaOrigem.politicas.filter((p) => !politicasExistentes.has(p.nome))) {
+        const papeis = politica.papeis?.length ? politica.papeis : ['public']
+        if (papeis.some((papel) => papel !== 'public' && !catalogoDestino.papeis.has(papel))) {
+          resultado.papeisAusentesIgnorados.push(`política ${nome}.${politica.nome}`)
+          continue
+        }
+        const comando = { r: 'SELECT', a: 'INSERT', w: 'UPDATE', d: 'DELETE', '*': 'ALL' }[politica.comando] || 'ALL'
+        let sql = `CREATE POLICY ${citar(politica.nome)} ON ${qualificado(nome)} AS ${politica.permissiva ? 'PERMISSIVE' : 'RESTRICTIVE'} FOR ${comando} TO ${papeis.map(citar).join(', ')}`
+        if (politica.usando) sql += ` USING (${politica.usando})`
+        if (politica.verificando) sql += ` WITH CHECK (${politica.verificando})`
+        await tentar(destino, resultado.falhasEstrutura, `política ${nome}.${politica.nome}`, sql)
+      }
+    }
+
+    for (const [nome, tabelaOrigem] of catalogoOrigem.tabelas) {
+      const tabelaDestino = catalogoDestino.tabelas.get(nome)
+      const chave = (p) => `${p.papel}:${p.privilegio}:${p.concedivel ? 'grant' : 'simples'}`
+      const existentes = new Set((tabelaDestino?.privilegios || []).map(chave))
+      for (const privilegio of tabelaOrigem.privilegios) {
+        if (existentes.has(chave(privilegio))) continue
+        if (privilegio.papel !== 'PUBLIC' && !catalogoDestino.papeis.has(privilegio.papel)) {
+          resultado.papeisAusentesIgnorados.push(`privilégio ${nome}.${privilegio.papel}`)
+          continue
+        }
+        const papel = privilegio.papel === 'PUBLIC' ? 'PUBLIC' : citar(privilegio.papel)
+        await tentar(
+          destino,
+          resultado.falhasEstrutura,
+          `privilégio ${nome}.${privilegio.papel}.${privilegio.privilegio}`,
+          `GRANT ${privilegio.privilegio} ON TABLE ${qualificado(nome)} TO ${papel}${privilegio.concedivel ? ' WITH GRANT OPTION' : ''}`,
         )
       }
     }
 
-    const tabelasDestinoDepois = await tabelasPublicas(destino)
-    const contagensDestinoDepois = await contagens(destino, tabelasDestinoDepois)
-    const faltantes = tabelasOrigem.filter((t) => !tabelasDestinoDepois.includes(t))
-    const extras = tabelasDestinoDepois.filter((t) => !tabelasOrigem.includes(t))
-    const divergenciasContagem = tabelasOrigem
-      .filter((t) => contagensOrigem[t] !== contagensDestinoDepois[t])
-      .map((t) => ({ tabela: t, supabase: contagensOrigem[t], neon: contagensDestinoDepois[t] }))
-
-    if (faltantes.length > 0 || divergenciasContagem.length > 0) {
-      throw new Error(`Validação falhou; rollback aplicado. Faltantes=${faltantes.join(',') || 'nenhuma'}; contagens divergentes=${JSON.stringify(divergenciasContagem)}`)
+    for (const [nome, sequencia] of catalogoOrigem.sequencias) {
+      if (sequencia.tabela_dona && sequencia.coluna_dona) {
+        await tentar(
+          destino,
+          resultado.falhasEstrutura,
+          `dona da sequência ${nome}`,
+          `ALTER SEQUENCE ${qualificado(nome)} OWNED BY ${qualificado(sequencia.tabela_dona)}.${citar(sequencia.coluna_dona)}`,
+        )
+      }
+      let ultimoOrigem = null
+      try {
+        const estado = await origem.query(
+          `SELECT last_value, is_called FROM ${qualificado(nome)}`,
+        )
+        ultimoOrigem = estado.rows[0]
+      } catch {
+        ultimoOrigem = null
+      }
+      let maiorDestino = null
+      if (sequencia.tabela_dona && sequencia.coluna_dona) {
+        const maior = await destino.query(
+          `SELECT MAX(${citar(sequencia.coluna_dona)}) AS maior FROM ${qualificado(sequencia.tabela_dona)}`,
+        )
+        maiorDestino = maior.rows[0].maior
+      }
+      let ultimoDestino = null
+      try {
+        const estadoDestino = await destino.query(`SELECT last_value, is_called FROM ${qualificado(nome)}`)
+        ultimoDestino = estadoDestino.rows[0]
+      } catch { ultimoDestino = null }
+      const candidatos = [maiorDestino, ultimoOrigem?.is_called ? ultimoOrigem.last_value : null, ultimoDestino?.is_called ? ultimoDestino.last_value : null]
+        .filter((valor) => valor !== null && valor !== undefined)
+        .map(BigInt)
+      if (candidatos.length) {
+        const maior = candidatos.reduce((a, b) => (a > b ? a : b))
+        await tentar(
+          destino,
+          resultado.falhasEstrutura,
+          `valor da sequência ${nome}`,
+          `SELECT setval($1::regclass, $2::bigint, true)`,
+          [`public.${nome}`, maior.toString()],
+        )
+      }
     }
 
-    const estruturaDestino = await estruturaTabela(destino)
-    const validacaoEstrutura = {
-      colunas: estruturaDestino.colunas.length,
-      restricoes: estruturaDestino.restricoes.length,
-      indices: estruturaDestino.indices.length,
-      politicas: estruturaDestino.politicas.length,
-      sequencias: estruturaDestino.sequencias.length,
-      rls: estruturaDestino.rls,
-      rls_forcada: estruturaDestino.rlsForcada,
-    }
-    if (
-      validacaoEstrutura.colunas !== estrutura.colunas.length ||
-      validacaoEstrutura.restricoes !== estrutura.restricoes.length ||
-      validacaoEstrutura.indices !== estrutura.indices.length ||
-      validacaoEstrutura.politicas !== estrutura.politicas.length ||
-      validacaoEstrutura.sequencias !== estrutura.sequencias.length ||
-      validacaoEstrutura.rls !== estrutura.rls ||
-      validacaoEstrutura.rls_forcada !== estrutura.rlsForcada
-    ) {
-      throw new Error('Validação estrutural de avisos_clientes falhou; rollback aplicado.')
-    }
-
-    await destino.query('COMMIT')
-    transacaoDestino = false
-    await origem.query('COMMIT')
-
-    const relatorio = {
-      status: 'ok',
-      executor: MARCADOR,
-      tabela_criada: tabelaCriada,
-      tabela: TABELA,
-      tabelas_supabase: tabelasOrigem.length,
-      tabelas_neon_antes: tabelasDestinoAntes.length,
-      tabelas_neon_depois: tabelasDestinoDepois.length,
-      tabelas_extras_neon_preservadas: extras,
-      avisos_supabase: registrosOrigem.rowCount,
-      avisos_neon_antes: contagensDestinoAntes[TABELA] ?? 0,
-      avisos_inseridos: inseridos,
-      avisos_neon_depois: contagensDestinoDepois[TABELA],
-      divergentes_preservados: divergentesPreservados,
-      contagens_supabase: contagensOrigem,
-      contagens_neon_depois: contagensDestinoDepois,
-      estrutura: validacaoEstrutura,
-    }
-    console.log('RELATORIO_JSON_INICIO')
-    console.log(JSON.stringify(relatorio))
-    console.log('RELATORIO_JSON_FIM')
-  } catch (erro) {
-    if (transacaoDestino) {
-      try { await destino.query('ROLLBACK') } catch {}
-    }
-    try { await origem.query('ROLLBACK') } catch {}
-    console.error(`ERRO: ${erro.message}`)
-    console.error(JSON.stringify({ codigo: erro.code ?? null, posicao: erro.position ?? null, detalhe: erro.detail ?? null, dica: erro.hint ?? null }))
-    process.exitCode = 1
-  } finally {
-    await Promise.allSettled([origem.end(), destino.end()])
+    return resultado
   }
 }
 
-await executar()
+function relatorioPublico(relatorio) {
+  const { dados, ...restante } = relatorio
+  return {
+    ...restante,
+    dados: Object.fromEntries(
+      Object.entries(dados).map(([tabela, item]) => {
+        const { linhasFaltantes, colunasComuns, colunasOrigem, ...publico } = item
+        return [tabela, publico]
+      }),
+    ),
+  }
+}
+
+function imprimirResumo(titulo, relatorio, execucao = null, validacao = null) {
+  const publico = relatorioPublico(relatorio)
+  console.log(`\n===== ${titulo} =====`)
+  console.log(`Modo: ${modo}`)
+  console.log(`Tabelas Supabase: ${publico.tabelasOrigem.length} (${publico.tabelasOrigem.join(', ')})`)
+  console.log(`Tabelas Neon: ${publico.tabelasDestino.length} (${publico.tabelasDestino.join(', ')})`)
+  console.log(`Tabelas faltantes no Neon: ${publico.tabelasFaltantes.join(', ') || 'nenhuma'}`)
+  console.log(`Registros faltantes: ${publico.totais.faltantes}`)
+  console.log(`Registros divergentes preservados: ${publico.totais.divergentes}`)
+  console.log(`Registros extras no Neon preservados: ${publico.totais.extrasDestino}`)
+  for (const [tabela, item] of Object.entries(publico.dados)) {
+    console.log(
+      `- ${tabela}: origem=${item.origem} destino=${item.destino} faltantes=${item.faltantes} divergentes=${item.divergentes} extras=${item.extrasDestino}`,
+    )
+  }
+  if (execucao) {
+    console.log(`Tabelas criadas: ${execucao.tabelasCriadas.join(', ') || 'nenhuma'}`)
+    console.log(`Linhas inseridas: ${JSON.stringify(execucao.linhasInseridas)}`)
+    console.log(`Falhas de estrutura: ${JSON.stringify(execucao.falhasEstrutura)}`)
+    console.log(`Bloqueios: ${JSON.stringify(execucao.bloqueios)}`)
+  }
+  if (validacao) {
+    console.log(
+      `Validação pós-execução: faltantes=${validacao.totais.faltantes} divergentes=${validacao.totais.divergentes} extras=${validacao.totais.extrasDestino} tabelasFaltantes=${validacao.tabelasFaltantes.length}`,
+    )
+  }
+  console.log('RELATORIO_JSON_INICIO')
+  console.log(JSON.stringify({ comparacao: publico, execucao, validacao: validacao ? relatorioPublico(validacao) : null }))
+  console.log('RELATORIO_JSON_FIM')
+}
+
+async function principal() {
+  console.log(`EXECUTOR_TEMPORARIO=${MARCADOR}`)
+  if (process.env.SYNC_MODE !== 'incremental') {
+    throw new Error('SYNC_MODE deve ser exatamente incremental; execução interrompida sem escrita.')
+  }
+  if (!process.env.DATABASE_URL || !process.env.NEON_DATABASE_URL) {
+    throw new Error('DATABASE_URL e NEON_DATABASE_URL são obrigatórias.')
+  }
+  const { default: pg } = await import('pg')
+  const { Client } = pg
+  const origem = new Client(configuracaoConexao(process.env.DATABASE_URL))
+  const destino = new Client(configuracaoConexao(process.env.NEON_DATABASE_URL))
+  let transacaoDestino = false
+  await origem.connect()
+  await destino.connect()
+  try {
+    await origem.query('BEGIN TRANSACTION READ ONLY')
+    await destino.query('BEGIN')
+    transacaoDestino = true
+    const catalogoOrigem = await lerCatalogo(origem)
+    const catalogoDestino = await lerCatalogo(destino)
+    const relatorio = await comparar(origem, destino, catalogoOrigem, catalogoDestino)
+    const execucao = await executar(origem, destino, catalogoOrigem, catalogoDestino, relatorio)
+    const validacao = await comparar(
+      origem,
+      destino,
+      catalogoOrigem,
+      await lerCatalogo(destino),
+    )
+    const erros = validarSincronizacao(relatorio, execucao, validacao)
+    imprimirResumo('SINCRONIZAÇÃO SUPABASE -> NEON', relatorio, execucao, validacao)
+    if (erros.length) {
+      throw new Error(`Validação falhou; rollback aplicado. ${erros.join('; ')}`)
+    }
+    await destino.query('COMMIT')
+    transacaoDestino = false
+    await origem.query('COMMIT')
+  } catch (erro) {
+    if (transacaoDestino) await destino.query('ROLLBACK').catch(() => {})
+    await origem.query('ROLLBACK').catch(() => {})
+    throw erro
+  } finally {
+    await origem.end().catch(() => {})
+    await destino.end().catch(() => {})
+  }
+}
+
+const executadoDiretamente = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href
+if (executadoDiretamente) {
+  principal().catch((erro) => {
+    console.error(`ERRO: ${erro.message}`)
+    console.error(JSON.stringify({ codigo: erro.code ?? null }))
+    process.exit(1)
+  })
+}
