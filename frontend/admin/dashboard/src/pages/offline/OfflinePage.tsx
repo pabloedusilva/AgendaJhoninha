@@ -1,36 +1,42 @@
-import { WifiOff } from 'lucide-react'
+import { useCallback, useEffect, useRef } from 'react'
+import { useNavigate } from 'react-router-dom'
+import TelaSemInternet from '@compartilhado/TelaSemInternet'
 
+/**
+ * Rota direta /offline da dashboard. No uso normal, a mesma
+ * tela aparece sobre a página atual sem trocar de rota; esta
+ * página existe para acesso direto e reutiliza exatamente o
+ * componente compartilhado com o app do cliente.
+ */
 export default function OfflinePage() {
-  return (
-    <div className="flex items-center justify-center min-h-screen bg-gradient-to-b from-bg to-bg-soft px-4">
-      <div className="max-w-md w-full text-center">
-        {/* Ícone grande no lugar dos números */}
-        <div className="mb-8 flex items-center justify-center">
-          <WifiOff
-            className="text-gold/20 select-none"
-            style={{ width: 140, height: 140 }}
-            strokeWidth={1.5}
-          />
-        </div>
+  const navegar = useNavigate()
+  const temporizadorRef = useRef<number | null>(null)
 
-        {/* Conteúdo */}
-        <div className="space-y-4 mb-10">
-          <h2 className="text-2xl md:text-3xl font-semibold text-text">
-            Sem conexão
-          </h2>
-          <p className="text-text/50 text-base leading-relaxed">
-            Você está offline. Verifique sua conexão e tente novamente.
-          </p>
-        </div>
+  const voltar = useCallback(() => {
+    const anterior = sessionStorage.getItem('offline_previous_path')
+    sessionStorage.removeItem('offline_previous_path')
+    // Só aceita caminho interno simples salvo pela própria
+    // dashboard; qualquer outro valor cai na página inicial.
+    const destino =
+      anterior && /^\/[a-z0-9/_-]*$/i.test(anterior) && anterior !== '/offline'
+        ? anterior
+        : '/dashboard'
+    navegar(destino, { replace: true })
+  }, [navegar])
 
-        {/* Botão */}
-        <button
-          onClick={() => window.location.reload()}
-          className="px-6 py-3 bg-gold hover:bg-gold-600 text-bg font-sans font-medium rounded-full transition-colors text-base inline-block"
-        >
-          Tentar novamente
-        </button>
-      </div>
-    </div>
+  const aoReconectar = useCallback(() => {
+    if (temporizadorRef.current !== null) return
+    temporizadorRef.current = window.setTimeout(voltar, 900)
+  }, [voltar])
+
+  useEffect(
+    () => () => {
+      if (temporizadorRef.current !== null) {
+        window.clearTimeout(temporizadorRef.current)
+      }
+    },
+    [],
   )
+
+  return <TelaSemInternet aoReconectar={aoReconectar} aoVoltar={voltar} />
 }
