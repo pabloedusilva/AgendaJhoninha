@@ -22,7 +22,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { aoFalharRede, verificarSaudeBackend } from '../../servicos/saudeBackend'
 
-export type EstadoConexao = 'aguardando' | 'carregando' | 'falha' | 'saindo' | 'conectado'
+export type EstadoConexao =
+  | 'aguardando'
+  | 'carregando'
+  | 'sem-internet'
+  | 'falha'
+  | 'saindo'
+  | 'conectado'
 
 const INTERVALO_NOVA_TENTATIVA_MS = 3_000
 const LIMITE_CICLO_MS = 50_000
@@ -45,17 +51,20 @@ export function useSaudeBackend() {
   // da tela, para uma queda no meio do uso não perder o estado.
   const [jaConectou, setJaConectou] = useState(false)
   const geracaoRef = useRef(0)
+  const cancelarCicloRef = useRef<(() => void) | null>(null)
   const estadoRef = useRef(estado)
   estadoRef.current = estado
 
   const iniciarCiclo = useCallback((mostrarImediatamente = false) => {
+    cancelarCicloRef.current?.()
     const geracao = ++geracaoRef.current
     const controlador = new AbortController()
     const inicio = Date.now()
-    setMostrarConteudo(mostrarImediatamente)
-    setEstado(mostrarImediatamente ? 'carregando' : 'aguardando')
+    const semInternet = !navigator.onLine
+    setMostrarConteudo(mostrarImediatamente || semInternet)
+    setEstado(semInternet ? 'sem-internet' : mostrarImediatamente ? 'carregando' : 'aguardando')
     // Passou do limiar sem conectar: revela a tela completa.
-    const temporizadorAntiFlash = mostrarImediatamente
+    const temporizadorAntiFlash = mostrarImediatamente || semInternet
       ? undefined
       : setTimeout(() => {
           if (geracaoRef.current !== geracao) return
@@ -78,6 +87,17 @@ export function useSaudeBackend() {
 
     void (async () => {
       while (geracaoRef.current === geracao) {
+        // Sem internet não adianta consultar o backend: a tela
+        // compartilhada aparece na hora e o ciclo aguarda a rede
+        // voltar, sem navegar nem desmontar a página atual.
+        if (!navigator.onLine) {
+          clearTimeout(temporizadorAntiFlash)
+          setMostrarConteudo(true)
+          setEstado('sem-internet')
+          await esperar(INTERVALO_NOVA_TENTATIVA_MS)
+          continue
+        }
+        if (estadoRef.current === 'sem-internet') setEstado('carregando')
         const saudavel = await verificarSaudeBackend(controlador.signal)
         if (geracaoRef.current !== geracao) return
         if (saudavel) {
@@ -88,6 +108,7 @@ export function useSaudeBackend() {
           if (geracaoRef.current === geracao) setEstado('conectado')
           return
         }
+        if (!navigator.onLine) continue
         if (Date.now() - inicio >= LIMITE_CICLO_MS) {
           clearTimeout(temporizadorAntiFlash)
           setMostrarConteudo(true)
@@ -98,14 +119,33 @@ export function useSaudeBackend() {
       }
     })()
 
-    return () => {
+    const cancelar = () => {
       clearTimeout(temporizadorAntiFlash)
       controlador.abort()
     }
+    cancelarCicloRef.current = cancelar
+    return cancelar
   }, [])
 
   // Primeira consulta imediata, sem nenhum delay.
   useEffect(() => iniciarCiclo(), [iniciarCiclo])
+
+  // Cair ou voltar a internet reage na hora, sem trocar de rota:
+  // o conteúdo já aberto continua montado atrás da tela offline.
+  useEffect(() => {
+    const aoFicarOffline = () => iniciarCiclo(true)
+    const aoFicarOnline = () => {
+      if (estadoRef.current !== 'conectado' && estadoRef.current !== 'saindo') {
+        iniciarCiclo(true)
+      }
+    }
+    window.addEventListener('offline', aoFicarOffline)
+    window.addEventListener('online', aoFicarOnline)
+    return () => {
+      window.removeEventListener('offline', aoFicarOffline)
+      window.removeEventListener('online', aoFicarOnline)
+    }
+  }, [iniciarCiclo])
 
   // Backend caiu durante o uso: polling leve + falha de rede
   // das chamadas normais reabrem a tela imediatamente.

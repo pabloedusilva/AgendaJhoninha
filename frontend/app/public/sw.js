@@ -12,9 +12,9 @@
  * e reinscreve o aparelho se a inscrição rotacionar.
  */
 
-const CACHE_ESTRUTURA = 'agenda-cliente-estrutura-v1'
-const CACHE_ARQUIVOS = 'agenda-cliente-arquivos-v1'
-const ARQUIVOS_ESSENCIAIS = ['/', '/index.html', '/manifest.json', '/favicon/icon-192.png?v=3']
+const CACHE_ESTRUTURA = 'agenda-cliente-estrutura-v2'
+const CACHE_ARQUIVOS = 'agenda-cliente-arquivos-v2'
+const ARQUIVOS_ESSENCIAIS = ['/', '/index.html', '/manifest.json', '/favicon/icon-192.png?v=3', '/assets/images/logos/logo-320w.webp?v=3']
 const LIMITE_ARQUIVOS = 160
 
 async function limitarCache(nome, limite) {

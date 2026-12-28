@@ -11,19 +11,24 @@
  * desaparece com transição suave.
  */
 import type { ReactNode } from 'react'
+import { useLocation } from 'react-router-dom'
 import { useSaudeBackend } from './useSaudeBackend'
 import './TelaCarregamento.css'
+import TelaSemInternet from '@compartilhado/TelaSemInternet'
 import { LOGO, LOGO_SRCSET } from '@imagens/catalogo'
 import ImagemOtimizada from '../ui/ImagemOtimizada'
 
 export function TelaCarregamento({ children }: { children: ReactNode }) {
   const { estado, jaConectou, mostrarConteudo, tentarNovamente } =
     useSaudeBackend()
+  const { pathname } = useLocation()
 
   return (
     <>
       {jaConectou && children}
-      {estado !== 'conectado' && (
+      {estado === 'sem-internet' && (!jaConectou || pathname !== '/offline') ? (
+        <TelaSemInternet aoTentarNovamente={() => { tentarNovamente() }} />
+      ) : estado !== 'conectado' && (!jaConectou || pathname !== '/offline') && (
         <div
           className={
             estado === 'saindo'

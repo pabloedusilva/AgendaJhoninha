@@ -1,0 +1,241 @@
+/*
+ * Tela sem internet compartilhada.
+ * Reaproveita as variáveis e os componentes já existentes nos
+ * dois aplicativos (--bg, --bg-soft, --gold, --border, .card,
+ * .btn e .btn-primary); nenhum estilo existente é alterado.
+ */
+.tela-sem-internet {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.25rem;
+  min-height: 100dvh;
+  overflow-y: auto;
+  padding:
+    max(1.25rem, env(safe-area-inset-top))
+    max(1rem, env(safe-area-inset-right))
+    max(1.25rem, env(safe-area-inset-bottom))
+    max(1rem, env(safe-area-inset-left));
+  background: linear-gradient(to bottom, #000 0%, var(--bg, #0f0f10) 15%, var(--bg-soft, #121212) 100%);
+  color: var(--text, #f7f7f5);
+}
+
+.tela-sem-internet__cartao {
+  width: min(100%, 30rem);
+  margin: auto 0;
+  padding: clamp(1.5rem, 5vw, 2.5rem);
+  text-align: center;
+  animation: tela-sem-internet-entrar 0.45s ease both;
+}
+
+.tela-sem-internet__logo {
+  display: block;
+  width: min(46vw, 180px);
+  height: auto;
+  margin: 0 auto 1.25rem;
+  object-fit: contain;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.tela-sem-internet__icone {
+  display: grid;
+  place-items: center;
+  width: 5.5rem;
+  height: 5.5rem;
+  margin: 0 auto 1.5rem;
+  border: 1px solid rgb(201 149 59 / 35%);
+  border-radius: 999px;
+  background: rgb(201 149 59 / 10%);
+  color: var(--gold, #c9953b);
+}
+
+.tela-sem-internet__icone svg {
+  width: 2.75rem;
+  height: 2.75rem;
+}
+
+.tela-sem-internet__icone--voltou {
+  border-color: rgb(37 211 102 / 35%);
+  background: rgb(37 211 102 / 10%);
+  color: var(--wa, #25d366);
+}
+
+.tela-sem-internet__textos {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.tela-sem-internet__selo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  margin: 0;
+  color: var(--gold, #c9953b);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.tela-sem-internet__ponto {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 999px;
+  background: currentColor;
+  animation: tela-sem-internet-pulso 1.6s ease-in-out infinite;
+}
+
+.tela-sem-internet__titulo {
+  margin: 0;
+  color: var(--text, #f7f7f5);
+  font-size: clamp(1.75rem, 7vw, 2.5rem);
+  font-weight: 700;
+  line-height: 1.12;
+  outline: none;
+}
+
+.tela-sem-internet__descricao {
+  margin: 0;
+  color: var(--text-dim, #cfcfcb);
+  font-size: 1rem;
+  line-height: 1.65;
+}
+
+.tela-sem-internet__aviso {
+  margin: 0;
+  border: 1px solid rgb(239 68 68 / 35%);
+  border-radius: 0.9rem;
+  background: rgb(239 68 68 / 10%);
+  padding: 0.75rem 1rem;
+  color: #fca5a5;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.tela-sem-internet__dicas {
+  display: grid;
+  gap: 0.65rem;
+  margin: 1.5rem 0 0;
+  padding: 1rem 1rem 1rem 2rem;
+  border: 1px solid var(--border, #2a2a2a);
+  border-radius: 1rem;
+  background: rgb(255 255 255 / 2%);
+  color: var(--muted, #8b8b86);
+  font-size: 0.92rem;
+  line-height: 1.5;
+  text-align: left;
+}
+
+.tela-sem-internet__dicas li::marker {
+  color: var(--gold, #c9953b);
+}
+
+.tela-sem-internet__acoes {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 1.5rem;
+}
+
+.tela-sem-internet__botao {
+  width: 100%;
+  min-height: 3.25rem;
+  padding-inline: 1.5rem;
+  font-size: 1rem;
+}
+
+.tela-sem-internet__botao svg {
+  width: 1.2rem;
+  height: 1.2rem;
+  flex: none;
+}
+
+.tela-sem-internet__botao:focus-visible {
+  outline: 3px solid rgb(201 149 59 / 55%);
+  outline-offset: 3px;
+}
+
+.tela-sem-internet__botao:disabled {
+  cursor: wait;
+  opacity: 0.72;
+}
+
+.tela-sem-internet__girando {
+  animation: tela-sem-internet-girar 0.8s linear infinite;
+}
+
+.tela-sem-internet__rodape {
+  margin: 0;
+  color: var(--muted, #8b8b86);
+  font-size: 0.8rem;
+  letter-spacing: 0.03em;
+  text-align: center;
+}
+
+.tela-sem-internet__rodape strong {
+  color: var(--gold, #c9953b);
+  font-weight: 600;
+}
+
+@keyframes tela-sem-internet-entrar {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes tela-sem-internet-pulso {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes tela-sem-internet-girar {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 480px) {
+  .tela-sem-internet__cartao {
+    border-radius: 1.25rem;
+    padding: 1.25rem;
+  }
+
+  .tela-sem-internet__logo {
+    width: min(42vw, 150px);
+    margin-bottom: 0.75rem;
+  }
+
+  .tela-sem-internet__icone {
+    width: 4.75rem;
+    height: 4.75rem;
+    margin-bottom: 1.25rem;
+  }
+
+  .tela-sem-internet__icone svg {
+    width: 2.4rem;
+    height: 2.4rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tela-sem-internet__cartao,
+  .tela-sem-internet__ponto,
+  .tela-sem-internet__girando {
+    animation: none;
+  }
+}
