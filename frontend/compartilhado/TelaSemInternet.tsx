@@ -25,6 +25,29 @@ interface TelaSemInternetProps {
 
 type EstadoTela = 'sem-internet' | 'verificando' | 'voltou' | 'ainda-sem-internet'
 
+/**
+ * Símbolo de conexão desenhado em SVG: somente os arcos, o ponto
+ * e, quando offline, o corte diagonal. Sem fundo, sem borda e
+ * sem círculo ao redor. O traço de corte usa a cor do fundo para
+ * abrir um respiro limpo entre a diagonal e os arcos.
+ */
+function IconeConexao({ online }: { online: boolean }) {
+  return (
+    <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="3.2" aria-hidden="true">
+      <path d="M4 22a27 27 0 0 1 40 0" strokeLinecap="round" />
+      <path d="M9.5 28a19 19 0 0 1 29 0" strokeLinecap="round" />
+      <path d="M15 34a11 11 0 0 1 18 0" strokeLinecap="round" />
+      <circle cx="24" cy="39" r="2.2" fill="currentColor" stroke="none" />
+      {!online && (
+        <>
+          <path className="tela-sem-internet__icone-corte" d="M8 8l32 32" strokeLinecap="round" />
+          <path d="M8 8l32 32" strokeLinecap="round" />
+        </>
+      )}
+    </svg>
+  )
+}
+
 export default function TelaSemInternet({
   aoTentarNovamente,
   aoReconectar,
@@ -113,7 +136,7 @@ export default function TelaSemInternet({
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="tela-sem-internet-titulo"
-      aria-describedby="tela-sem-internet-descricao"
+      aria-describedby={voltou ? 'tela-sem-internet-descricao' : undefined}
     >
       <section ref={conteudoRef} className="tela-sem-internet__conteudo">
         {logoVisivel && (
@@ -133,21 +156,7 @@ export default function TelaSemInternet({
           className={`tela-sem-internet__icone${voltou ? ' tela-sem-internet__icone--voltou' : ''}`}
           aria-hidden="true"
         >
-          {voltou ? (
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-              <path d="M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0" strokeLinecap="round" />
-              <circle cx="12" cy="19.2" r="1" fill="currentColor" stroke="none" />
-            </svg>
-          ) : (
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-              <path d="m3 3 18 18" strokeLinecap="round" />
-              <path
-                d="M8.5 16a5 5 0 0 1 7 0M5 12.5a10 10 0 0 1 3.2-2.3M12 8c2.8 0 5.4 1 7.5 2.8M1.8 9a15 15 0 0 1 5.2-3.1"
-                strokeLinecap="round"
-              />
-              <circle cx="12" cy="19.2" r="1" fill="currentColor" stroke="none" />
-            </svg>
-          )}
+          <IconeConexao online={voltou} />
         </div>
 
         <div className="tela-sem-internet__textos">
@@ -159,11 +168,11 @@ export default function TelaSemInternet({
           >
             {voltou ? 'Você voltou a ficar online' : 'Você está offline'}
           </h1>
-          <p id="tela-sem-internet-descricao" className="tela-sem-internet__descricao">
-            {voltou
-              ? 'Estamos retomando de onde você parou.'
-              : 'A página continua aberta. Assim que a conexão voltar, retomamos automaticamente.'}
-          </p>
+          {voltou && (
+            <p id="tela-sem-internet-descricao" className="tela-sem-internet__descricao">
+              Estamos retomando de onde você parou.
+            </p>
+          )}
           {estado === 'ainda-sem-internet' && (
             <p className="tela-sem-internet__aviso" role="status">
               Ainda não foi possível conectar. Confira a rede e tente outra vez.

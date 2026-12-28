@@ -52,8 +52,16 @@
 }
 
 .tela-sem-internet__icone svg {
+  display: block;
   width: 4.5rem;
   height: 4.5rem;
+  overflow: visible;
+}
+
+/* Respiro do corte diagonal: mesma cor do fundo chapado. */
+.tela-sem-internet__icone-corte {
+  stroke: var(--bg, #0f0f10);
+  stroke-width: 6;
 }
 
 .tela-sem-internet__icone--voltou {
