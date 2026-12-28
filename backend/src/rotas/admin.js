@@ -54,6 +54,12 @@ import {
   listarAgendamentosAdmin,
 } from '../modulos/agendamentos/agendamentos.servico.js'
 import {
+  atualizarAviso,
+  criarAviso,
+  listarAvisosAdmin,
+  removerAviso,
+} from '../modulos/avisos/avisos.servico.js'
+import {
   listarNotificacoes,
   marcarNotificacaoLida,
   marcarTodasNotificacoesLidas,
@@ -64,6 +70,7 @@ import {
   dataLocal,
   esquemaAtualizarBarbeiro,
   esquemaAtualizarServico,
+  esquemaAviso,
   esquemaBarbeiro,
   esquemaBloqueio,
   esquemaFuncionamento,
@@ -445,6 +452,39 @@ rotasAdmin.get(
   '/estatisticas',
   assincrono(async (_requisicao, resposta) => {
     resposta.json({ estatisticas: await estatisticas() })
+  }),
+)
+
+// --- Avisos aos clientes ----------------------------------------------
+// CRUD simples do modal que o cliente vê ao abrir o app. A rota
+// pública só devolve os vigentes; aqui o painel enxerga todos.
+
+rotasAdmin.get(
+  '/avisos',
+  assincrono(async (_requisicao, resposta) => {
+    resposta.json({ avisos: await listarAvisosAdmin() })
+  }),
+)
+
+rotasAdmin.post(
+  '/avisos',
+  assincrono(async (requisicao, resposta) => {
+    resposta.status(201).json({ aviso: await criarAviso(esquemaAviso.parse(requisicao.body)) })
+  }),
+)
+
+rotasAdmin.patch(
+  '/avisos/:id',
+  assincrono(async (requisicao, resposta) => {
+    const id = uuid.parse(requisicao.params.id)
+    resposta.json({ aviso: await atualizarAviso(id, esquemaAviso.parse(requisicao.body)) })
+  }),
+)
+
+rotasAdmin.delete(
+  '/avisos/:id',
+  assincrono(async (requisicao, resposta) => {
+    resposta.json(await removerAviso(uuid.parse(requisicao.params.id)))
   }),
 )
 

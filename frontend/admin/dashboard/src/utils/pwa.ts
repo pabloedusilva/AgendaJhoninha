@@ -97,9 +97,9 @@ export const initPWA = () => {
   if ('serviceWorker' in navigator) {
     const registrar = () => {
       navigator.serviceWorker
-        .register('/sw.js')
+        .register('/sw.js', { updateViaCache: 'none' })
         .then((registro) => {
-          window.setInterval(() => registro.update(), 60_000)
+          window.setInterval(() => registro.update(), 30 * 60_000)
         })
         .catch(() => {})
     }

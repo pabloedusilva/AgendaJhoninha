@@ -22,6 +22,7 @@
       "@barber/*": ["./src/*"],
       "@auth/*": ["../auth/*"],
       "@imagens/*": ["../../imagens/*"],
+      "@compartilhado/*": ["../../compartilhado/*"],
       "react": ["./node_modules/@types/react"],
       "react/jsx-runtime": ["./node_modules/@types/react/jsx-runtime"],
       "react-dom": ["./node_modules/@types/react-dom"],
@@ -29,6 +30,6 @@
       "react-router-dom": ["./node_modules/react-router-dom"]
     }
   },
-  "include": ["src"],
+  "include": ["src", "../../compartilhado"],
   "references": [{ "path": "./tsconfig.node.json" }]
 }
