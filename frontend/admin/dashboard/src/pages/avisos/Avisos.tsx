@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import AvisoModal from '@compartilhado/AvisoModal'
+import { DeleteConfirmModal } from '../../components/ui/modals'
 import { useNotification } from '../../contexts/NotificationContext'
 import {
   atualizarAviso,
@@ -81,7 +82,8 @@ export default function Avisos() {
   const [erro, setErro] = useState<string | null>(null)
   const [salvando, setSalvando] = useState(false)
   const [editandoId, setEditandoId] = useState<string | null>(null)
-  const [confirmandoExclusaoId, setConfirmandoExclusaoId] = useState<string | null>(null)
+  const [avisoDeletando, setAvisoDeletando] = useState<AvisoApi | null>(null)
+  const [excluindo, setExcluindo] = useState(false)
   const [previaAberta, setPreviaAberta] = useState(false)
   const [novaData, setNovaData] = useState(hojeLocal())
   const [formulario, setFormulario] = useState(formularioVazio)
@@ -217,15 +219,19 @@ export default function Avisos() {
     }
   }
 
-  const excluir = async (aviso: AvisoApi) => {
+  const excluir = async () => {
+    if (!avisoDeletando) return
+    setExcluindo(true)
     try {
-      await removerAviso(aviso.id)
-      setConfirmandoExclusaoId(null)
-      if (editandoId === aviso.id) limparFormulario()
+      await removerAviso(avisoDeletando.id)
+      if (editandoId === avisoDeletando.id) limparFormulario()
       showSuccess('Aviso excluído!')
       await carregar()
     } catch (error) {
       showError('Erro ao excluir', mensagemDeErro(error))
+    } finally {
+      setExcluindo(false)
+      setAvisoDeletando(null)
     }
   }
 
@@ -471,39 +477,21 @@ export default function Avisos() {
                   </div>
                   <p className="text-sm text-text-dim leading-relaxed whitespace-pre-line">{aviso.descricao}</p>
                   <p className="text-xs text-text-dim/80">{resumoDatas(aviso)}</p>
-                  {confirmandoExclusaoId === aviso.id ? (
-                    <div className="grid gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3">
-                      <p className="text-sm">Excluir este aviso?</p>
-                      <div className="flex gap-2">
-                        <button type="button" className="btn btn-danger flex-1" onClick={() => excluir(aviso)}>
-                          Excluir
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-outline flex-1"
-                          onClick={() => setConfirmandoExclusaoId(null)}
-                        >
-                          Cancelar
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="flex flex-wrap gap-2">
-                      <button type="button" className="btn btn-outline" onClick={() => editar(aviso)}>
-                        Editar
-                      </button>
-                      <button type="button" className="btn btn-outline" onClick={() => alternarAtivo(aviso)}>
-                        {aviso.ativo ? 'Desativar' : 'Ativar'}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-outline text-red-400 hover:border-red-500/50"
-                        onClick={() => setConfirmandoExclusaoId(aviso.id)}
-                      >
-                        Excluir
-                      </button>
-                    </div>
-                  )}
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" className="btn btn-outline" onClick={() => editar(aviso)}>
+                      Editar
+                    </button>
+                    <button type="button" className="btn btn-outline" onClick={() => alternarAtivo(aviso)}>
+                      {aviso.ativo ? 'Desativar' : 'Ativar'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-outline text-red-400 hover:border-red-500/50"
+                      onClick={() => setAvisoDeletando(aviso)}
+                    >
+                      Excluir
+                    </button>
+                  </div>
                 </article>
               )
             })
@@ -520,6 +508,15 @@ export default function Avisos() {
           onFechar={() => setPreviaAberta(false)}
         />
       )}
+
+      <DeleteConfirmModal
+        isOpen={avisoDeletando !== null}
+        title="Excluir aviso"
+        message="Tem certeza que deseja excluir este aviso? Esta ação não pode ser desfeita."
+        onConfirm={excluir}
+        onCancel={() => setAvisoDeletando(null)}
+        isDeleting={excluindo}
+      />
     </div>
   )
 }

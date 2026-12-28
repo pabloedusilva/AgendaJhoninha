@@ -7,7 +7,7 @@
  * foto versionada usa cache imutável, ambos definidos na própria rota.
  */
 
-const LIMITE_LOG_LENTO_MS = 1_000
+const LIMITE_LOG_LENTO_MS = 3_000
 
 function caminhoSeguro(caminho) {
   return String(caminho || '/')
