@@ -35,7 +35,7 @@ export default function TelaSemInternet({
   )
   const [logoVisivel, setLogoVisivel] = useState(true)
   const tituloRef = useRef<HTMLHeadingElement>(null)
-  const cartaoRef = useRef<HTMLElement>(null)
+  const conteudoRef = useRef<HTMLElement>(null)
   const reconectouRef = useRef(false)
 
   const avisarReconexao = useCallback(() => {
@@ -64,9 +64,9 @@ export default function TelaSemInternet({
 
   useEffect(() => {
     const aoTeclar = (evento: KeyboardEvent) => {
-      if (evento.key !== 'Tab' || !cartaoRef.current) return
+      if (evento.key !== 'Tab' || !conteudoRef.current) return
       const focaveis = Array.from(
-        cartaoRef.current.querySelectorAll<HTMLElement>(
+        conteudoRef.current.querySelectorAll<HTMLElement>(
           'button:not(:disabled), [href], input:not(:disabled), [tabindex]:not([tabindex="-1"])',
         ),
       )
@@ -115,7 +115,7 @@ export default function TelaSemInternet({
       aria-labelledby="tela-sem-internet-titulo"
       aria-describedby="tela-sem-internet-descricao"
     >
-      <section ref={cartaoRef} className="tela-sem-internet__cartao card">
+      <section ref={conteudoRef} className="tela-sem-internet__conteudo">
         {logoVisivel && (
           <img
             className="tela-sem-internet__logo"
@@ -151,26 +151,18 @@ export default function TelaSemInternet({
         </div>
 
         <div className="tela-sem-internet__textos">
-          <p className="tela-sem-internet__selo" aria-live="polite">
-            <span className="tela-sem-internet__ponto" aria-hidden="true" />
-            {voltou
-              ? 'Conexão restabelecida'
-              : verificando
-                ? 'Verificando conexão'
-                : 'Sem conexão com a internet'}
-          </p>
           <h1
             id="tela-sem-internet-titulo"
             ref={tituloRef}
             tabIndex={-1}
             className="tela-sem-internet__titulo"
           >
-            {voltou ? 'Você voltou a ficar online' : 'Você está sem internet'}
+            {voltou ? 'Você voltou a ficar online' : 'Você está offline'}
           </h1>
           <p id="tela-sem-internet-descricao" className="tela-sem-internet__descricao">
             {voltou
               ? 'Estamos retomando de onde você parou.'
-              : 'Não se preocupe: a página continua aberta e nada do que você estava fazendo será perdido. Assim que a conexão voltar, retomamos automaticamente.'}
+              : 'A página continua aberta. Assim que a conexão voltar, retomamos automaticamente.'}
           </p>
           {estado === 'ainda-sem-internet' && (
             <p className="tela-sem-internet__aviso" role="status">
@@ -181,9 +173,8 @@ export default function TelaSemInternet({
 
         {!voltou && (
           <ul className="tela-sem-internet__dicas" aria-label="O que conferir">
-            <li>Confira se o Wi-Fi ou os dados móveis estão ligados.</li>
-            <li>Veja se o modo avião está desativado.</li>
-            <li>Aguarde alguns instantes: a reconexão é automática.</li>
+            <li>Confira o Wi-Fi ou os dados móveis</li>
+            <li>Desative o modo avião</li>
           </ul>
         )}
 
