@@ -23,35 +23,54 @@ import {
 const CHAVE_PREFERENCIA = 'notification_preference'
 
 export function useNotificationPermission(telefone?: string | null) {
-  const [estado, setEstado] = useState<EstadoPush>(() =>
-    pushSuportado() ? 'desativado' : 'nao_suportado',
-  )
+  const [estado, setEstado] = useState<EstadoPush | null>(null)
   const [processando, setProcessando] = useState(false)
+  const [carregandoEstado, setCarregandoEstado] = useState(true)
 
   const atualizarEstado = useCallback(async () => {
     setEstado(await estadoPush(telefone).catch((): EstadoPush => 'desativado'))
   }, [telefone])
 
-  // Ao conhecer o telefone: confere o estado e ressincroniza a
-  // inscrição de quem já tinha ativado (sem pedir permissão).
   useEffect(() => {
-    if (!telefone) return
-    let ativo = true
-    let timeoutId: NodeJS.Timeout
+    // Reinicia estado ao mudar telefone
+    setEstado(null)
+    setCarregandoEstado(true)
     
-    // Debounce para evitar múltiplas chamadas simultâneas
+    if (!telefone) {
+      const estadoInicial = pushSuportado() ? 'desativado' : 'nao_suportado'
+      setEstado(estadoInicial)
+      setCarregandoEstado(false)
+      return
+    }
+    
+    let ativo = true
+    
     const verificarEstado = async () => {
       try {
-        await sincronizarPush(telefone)
+        // Invalida cache para garantir estado real
+        invalidarCacheEstado()
+        
+        // Verifica estado atual
         const novoEstado = await estadoPush(telefone)
-        if (ativo) setEstado(novoEstado)
+        
+        if (ativo) {
+          setEstado(novoEstado)
+          setCarregandoEstado(false)
+          
+          // Sincroniza inscrição em background se ativado
+          if (novoEstado === 'ativado') {
+            sincronizarPush(telefone).catch(() => {})
+          }
+        }
       } catch (error) {
-        // Silenciosamente falha, o estado permanece no valor atual
+        if (ativo) {
+          setEstado('desativado')
+          setCarregandoEstado(false)
+        }
       }
     }
     
-    // Aguarda 1 segundo antes de verificar (debounce maior)
-    timeoutId = setTimeout(verificarEstado, 1000)
+    verificarEstado()
     
     const parar = aoMudarInscricaoPush(() => {
       sincronizarPush(telefone).then(atualizarEstado).catch(() => {})
@@ -59,14 +78,12 @@ export function useNotificationPermission(telefone?: string | null) {
     
     return () => {
       ativo = false
-      clearTimeout(timeoutId)
       parar()
     }
   }, [telefone, atualizarEstado])
 
   const shouldShowModal = useCallback(() => {
-    if (!pushSuportado() || estado !== 'desativado') return false
-    // Não insistir com quem já decidiu (ativou ou recusou antes).
+    if (!pushSuportado() || !estado || estado !== 'desativado') return false
     return localStorage.getItem(CHAVE_PREFERENCIA) === null
   }, [estado])
 
@@ -89,9 +106,10 @@ export function useNotificationPermission(telefone?: string | null) {
   const desativar = useCallback(async () => {
     if (!telefone) return
     setProcessando(true)
-    invalidarCacheEstado() // Limpa cache antes
+    invalidarCacheEstado()
     try {
-      setEstado(await desativarPush(telefone))
+      const novoEstado = await desativarPush(telefone)
+      setEstado(novoEstado)
     } finally {
       setProcessando(false)
     }
@@ -108,8 +126,8 @@ export function useNotificationPermission(telefone?: string | null) {
   return {
     estado,
     processando,
+    carregandoEstado,
     isSupported: pushSuportado(),
-    // No iPhone o push exige o app instalado na tela inicial.
     precisaInstalarNoIOS: ehIOS() && !appInstalado() && !pushSuportado(),
     shouldShowModal,
     requestPermission,

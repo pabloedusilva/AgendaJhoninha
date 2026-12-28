@@ -53,7 +53,7 @@ let registroPromise: Promise<ServiceWorkerRegistration> | null = null
 /** Registra o service worker uma única vez. */
 export function registrarServiceWorker(): Promise<ServiceWorkerRegistration> {
   if (!registroPromise) {
-    registroPromise = navigator.serviceWorker.register('/sw.js')
+    registroPromise = navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })
   }
   return registroPromise
 }

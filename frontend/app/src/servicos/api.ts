@@ -44,6 +44,18 @@ export interface Loja {
   horarios: HorarioFuncionamento[]
 }
 
+export interface AvisoCliente {
+  id: string
+  titulo: string
+  descricao: string
+  modoExibicao: 'periodo' | 'dias_especificos'
+  dataInicio: string | null
+  dataFim: string | null
+  datasEspecificas: string[]
+  ativo: boolean
+  atualizadoEm: string
+}
+
 export interface Barbeiro {
   id: string
   nome: string
@@ -206,6 +218,16 @@ export function buscarDisponibilidade(
   return requisitarComCache(`disponibilidade:${barbeiroId}:${servicoId}:${data}`, 5_000, () =>
     requisitar<Disponibilidade>(`/api/publico/disponibilidade?${parametros}`),
   )
+}
+
+/** Avisos ativos e vigentes hoje, para o modal de abertura. */
+export function buscarAvisos(): Promise<AvisoCliente[]> {
+  // Sem cache de prazo: aviso novo/desativado aparece na próxima
+  // abertura. Chamadas simultâneas ainda são coalescidas.
+  return requisitarComCache('avisos', 0, async () => {
+    const { avisos } = await requisitar<{ avisos: AvisoCliente[] }>('/api/publico/avisos')
+    return avisos
+  })
 }
 
 /** Cria o agendamento; horário ocupado volta como ErroApi com status 409. */

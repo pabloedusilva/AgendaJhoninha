@@ -1,96 +1,102 @@
-// Service Worker - Barber App
-// v8: limpa o cache anterior (imagens otimizadas com variantes
-// responsivas e URLs na versão anti-cache v3).
-const CACHE_NAME = 'barber-app-v10'
+// Service worker da dashboard.
+// HTML sempre tenta a rede primeiro; bundles com hash ficam
+// cache-first; imagens de nome fixo revalidam em segundo plano.
+// API, outra origem e escrita nunca entram no cache.
+const CACHE_ESTRUTURA = 'agenda-dashboard-estrutura-v2'
+const CACHE_ARQUIVOS = 'agenda-dashboard-arquivos-v2'
+const ARQUIVOS_ESSENCIAIS = ['/', '/index.html', '/manifest.json', '/favicon/icon-192.png?v=3']
+const LIMITE_ARQUIVOS = 180
 
-const ESSENTIAL_ASSETS = [
-  '/',
-  '/index.html',
-  '/manifest.json',
-  // Só o ícone leve entra no precache; os 512 são buscados pelo
-  // sistema quando o PWA é instalado, sem pesar a primeira visita.
-  '/favicon/icon-192.png?v=3'
-]
+async function limitarCache(nome, limite) {
+  const cache = await caches.open(nome)
+  const chaves = await cache.keys()
+  await Promise.all(chaves.slice(0, Math.max(0, chaves.length - limite)).map((chave) => cache.delete(chave)))
+}
+
+function arquivoComHash(caminho) {
+  return /^\/assets\/(?:chunks\/[^/]+|index)-[A-Za-z0-9_-]+\.(?:js|css)$/.test(caminho)
+}
+
+async function guardarResposta(nome, requisicao, resposta) {
+  if (resposta.status !== 200) return
+  const cache = await caches.open(nome)
+  await cache.put(requisicao, resposta.clone())
+  await limitarCache(nome, LIMITE_ARQUIVOS)
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(ESSENTIAL_ASSETS.map(url => new Request(url, { cache: 'reload' }))))
-      .then(() => self.skipWaiting())
-      .catch((error) => console.error('[SW] Install failed:', error))
+    caches.open(CACHE_ESTRUTURA)
+      .then((cache) => cache.addAll(ARQUIVOS_ESSENCIAIS.map((url) => new Request(url, { cache: 'reload' }))))
+      .catch(() => {})
+      .then(() => self.skipWaiting()),
   )
 })
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((names) => Promise.all(
-        names.map((n) => (n !== CACHE_NAME ? caches.delete(n) : undefined))
-      ))
-      .then(() => self.clients.claim())
+      .then((nomes) => Promise.all(nomes
+        .filter((nome) => (nome.startsWith('barber-app-') || nome.startsWith('agenda-dashboard-estrutura-')) && nome !== CACHE_ESTRUTURA)
+        .map((nome) => caches.delete(nome))))
+      .then(() => limitarCache(CACHE_ARQUIVOS, LIMITE_ARQUIVOS))
+      .then(() => self.clients.claim()),
   )
 })
 
 self.addEventListener('fetch', (event) => {
   const { request } = event
-  if (request.method !== 'GET' || !request.url.startsWith('http')) return
-
+  if (request.method !== 'GET') return
   const url = new URL(request.url)
-  // Nunca cachear API, outra origem nem arquivo fora da lista:
-  // Cache Storage sem limite guardando foto/fonte externa só
-  // enche o aparelho e pode prender resposta velha.
   if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return
-  const caminhoCacheavel =
-    request.mode === 'navigate' ||
-    url.pathname === '/manifest.json' ||
-    url.pathname.startsWith('/assets/') ||
-    url.pathname.startsWith('/favicon/')
-  if (!caminhoCacheavel) return
 
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
-        .then((response) => {
-          const copy = response.clone()
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {})
-          return response
+        .then((resposta) => {
+          event.waitUntil(guardarResposta(CACHE_ESTRUTURA, '/index.html', resposta).catch(() => {}))
+          return resposta
         })
-        .catch(() => caches.match(request).then((r) => r || caches.match('/index.html')))
+        .catch(async () => (await caches.match('/index.html')) || Response.error()),
     )
     return
   }
 
+  if (arquivoComHash(url.pathname)) {
+    event.respondWith(
+      caches.match(request).then(async (guardado) => {
+        if (guardado) return guardado
+        const resposta = await fetch(request)
+        event.waitUntil(guardarResposta(CACHE_ARQUIVOS, request, resposta).catch(() => {}))
+        return resposta
+      }),
+    )
+    return
+  }
+
+  const revalidavel =
+    url.pathname === '/manifest.json' ||
+    url.pathname.startsWith('/assets/images/') ||
+    url.pathname.startsWith('/favicon/')
+  if (!revalidavel) return
+
   event.respondWith(
-    caches.match(request).then((cached) => {
-      if (cached) {
-        fetch(request)
-          .then((response) => {
-            if (response.status === 200) {
-              caches.open(CACHE_NAME).then((cache) => cache.put(request, response)).catch(() => {})
-            }
-          })
-          .catch(() => {})
-        return cached
-      }
-      return fetch(request).then((response) => {
-        if (response.status === 200) {
-          const copy = response.clone()
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {})
-        }
-        return response
-      })
-    })
+    caches.match(request).then((guardado) => {
+      const rede = fetch(request)
+        .then((resposta) => {
+          event.waitUntil(guardarResposta(CACHE_ARQUIVOS, request, resposta).catch(() => {}))
+          return resposta
+        })
+        .catch(() => guardado || Response.error())
+      return guardado || rede
+    }),
   )
 })
 
 self.addEventListener('message', (event) => {
-  if (event.data?.type === 'SKIP_WAITING') {
-    self.skipWaiting()
-  }
+  if (event.data?.type === 'SKIP_WAITING') self.skipWaiting()
   if (event.data?.type === 'CLEAR_CACHE') {
-    caches.keys().then((names) => 
-      Promise.all(names.map((name) => caches.delete(name)))
-    )
+    event.waitUntil(caches.keys().then((nomes) => Promise.all(nomes.map((nome) => caches.delete(nome)))))
   }
 })
 
