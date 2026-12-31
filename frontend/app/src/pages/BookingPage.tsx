@@ -329,9 +329,9 @@ export default function BookingPage() {
       <Card>
         {(() => {
           const scrollRef = useRef<HTMLDivElement | null>(null)
-          // armazenar em variável para uso abaixo
           const content = (
-            <div ref={scrollRef} className="grid gap-7 md:gap-8 max-h-[75vh] overflow-y-auto">
+            <>
+              <div ref={scrollRef} className={`grid gap-7 md:gap-8 ${active === 1 ? 'max-h-[calc(75vh-5rem)] overflow-y-auto' : 'max-h-[75vh] overflow-y-auto'}`}>
 
           {active === 0 && (
             <section className="grid gap-3">
@@ -361,18 +361,7 @@ export default function BookingPage() {
                   <button
                     key={svc.id}
                     className={`card p-3 text-left transition border hover:-translate-y-0.5 hover:shadow-brand min-w-0 ${state.serviceId === svc.id ? 'border-gold ring-2 ring-gold/30' : 'border-border'}`}
-                    onClick={() => {
-                      dispatch({ type: 'setService', serviceId: svc.id })
-                      requestAnimationFrame(() => {
-                        const modalEl = document.getElementById('booking-modal-scroll')
-                        if (modalEl) {
-                          modalEl.scrollTo({ top: modalEl.scrollHeight, behavior: 'smooth' })
-                        }
-                        if (scrollRef.current) {
-                          scrollRef.current.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' })
-                        }
-                      })
-                    }}
+                    onClick={() => dispatch({ type: 'setService', serviceId: svc.id })}
                   >
                     <ImagemOtimizada
                       src={getServiceImageSrc(svc.imagemUrl)}
@@ -677,26 +666,28 @@ export default function BookingPage() {
             </section>
           )}
 
-          <div className="grid grid-cols-2 gap-2 pt-3 md:pt-4">
-            <Button
-              variant="outline"
-              onClick={prev}
-              disabled={active === 0}
-              className="w-full h-10 md:h-11 text-sm md:text-base"
-            >
-              Voltar
-            </Button>
-            <Button
-              variant="primary"
-              onClick={() => (active < steps.length - 1 ? next() : confirmBooking())}
-              disabled={!canNext() || confirmando}
-              loading={confirmando}
-              className="w-full h-10 md:h-11 text-sm md:text-base"
-            >
-              {active < steps.length - 1 ? 'Continuar' : confirmando ? 'Confirmando…' : 'Confirmar'}
-            </Button>
           </div>
-            </div>
+
+              <div className={`grid grid-cols-2 gap-2 pt-3 md:pt-4 ${active === 1 ? 'sticky bottom-0 bg-[#141414] pb-1 border-t border-border mt-3' : ''}`}>
+                <Button
+                  variant="outline"
+                  onClick={prev}
+                  disabled={active === 0}
+                  className="w-full h-10 md:h-11 text-sm md:text-base"
+                >
+                  Voltar
+                </Button>
+                <Button
+                  variant="primary"
+                  onClick={() => (active < steps.length - 1 ? next() : confirmBooking())}
+                  disabled={!canNext() || confirmando}
+                  loading={confirmando}
+                  className="w-full h-10 md:h-11 text-sm md:text-base"
+                >
+                  {active < steps.length - 1 ? 'Continuar' : confirmando ? 'Confirmando…' : 'Confirmar'}
+                </Button>
+              </div>
+            </>
           )
           return content
         })()}
