@@ -52,6 +52,11 @@ export function formatarAgendamento(linha) {
  canceladoEm: linha.status === 'cancelado' && linha.cancelado_em
  ? new Date(linha.cancelado_em).toISOString()
  : null,
+ // Preenchido só quando o cron concluiu um vencido sem marcação
+ // manual; conclusão pelo painel mantém este campo vazio.
+ concluidoAutomaticamenteEm: linha.status === 'concluido' && linha.concluido_automaticamente_em
+ ? new Date(linha.concluido_automaticamente_em).toISOString()
+ : null,
  observacoes: linha.observacoes ?? undefined,
  criadoEm: new Date(linha.criado_em).toISOString(),
  }
@@ -62,7 +67,8 @@ const SELECAO_AGENDAMENTO = `
  a.servico_id, s.nome AS servico_nome,
  c.nome AS cliente_nome, c.telefone AS cliente_telefone,
  a.inicio, a.fim, a.preco_centavos, a.status, a.observacoes, a.criado_em,
- a.cancelado_por, a.cancelado_por_nome, a.cancelado_em
+ a.cancelado_por, a.cancelado_por_nome, a.cancelado_em,
+ a.concluido_automaticamente_em
  FROM agendamentos a
  JOIN barbeiros b ON b.id = a.barbeiro_id
  JOIN servicos s ON s.id = a.servico_id
@@ -288,6 +294,7 @@ export async function alterarStatusAgendamento(id, novoStatus) {
  cancelado_por = CASE WHEN $1 = 'cancelado' THEN 'profissional' ELSE NULL END,
  cancelado_por_nome = NULL,
  cancelado_em = CASE WHEN $1 = 'cancelado' THEN now() ELSE NULL END,
+ concluido_automaticamente_em = NULL,
  atualizado_em = now()
  WHERE id = $2 AND status = ANY($3) RETURNING id`,
  [novoStatus, id, origens],
