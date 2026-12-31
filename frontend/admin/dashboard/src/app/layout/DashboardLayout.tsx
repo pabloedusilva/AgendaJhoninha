@@ -1,6 +1,5 @@
 import { Outlet, NavLink } from 'react-router-dom'
 import { useState } from 'react'
-import { useOfflineDetection } from '@barber/hooks/useOfflineDetection'
 import NotificationsBell from '@barber/components/notifications/NotificationsBell'
 import NotificationsPanel from '@barber/components/notifications/NotificationsPanel'
 import { useNotifications } from '@barber/features/notifications/hooks/useNotifications'
@@ -16,9 +15,6 @@ export default function DashboardLayout() {
 
   const { count: notificationsCount } = useNotifications()
   
-  // Detecta quando o usuário fica offline
-  useOfflineDetection()
-
 
   const navItems = [
     {

@@ -1,6 +1,5 @@
 import { Outlet, NavLink, useLocation } from 'react-router-dom'
 import { useState, useEffect } from 'react'
-import { useOfflineDetection } from '@barber/hooks/useOfflineDetection'
 import NotificationsBell from '@barber/components/notifications/NotificationsBell'
 import NotificationsPanel from '@barber/components/notifications/NotificationsPanel'
 import { useNotifications } from '@barber/features/notifications/hooks/useNotifications'
@@ -111,8 +110,6 @@ export default function NavbarV2() {
   const [showNotifications, setShowNotifications] = useState(false)
 
   const { count: notificationsCount } = useNotifications()
-
-  useOfflineDetection()
 
   // Close sidebar when route changes
   const location = useLocation()

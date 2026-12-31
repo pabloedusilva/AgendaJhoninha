@@ -248,3 +248,14 @@ export function exigirOrigemPermitida(requisicao, _resposta, proximo) {
   }
   return proximo()
 }
+
+// Cron interno dos lembretes push: uma chamada por minuto é o uso
+// legítimo; o teto finito impede transformar o endpoint em carga
+// contra o banco mesmo com o segredo vazado.
+export const limiteCronInterno = rateLimit({
+  windowMs: 60_000,
+  limit: 120,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: respostaLimite,
+})

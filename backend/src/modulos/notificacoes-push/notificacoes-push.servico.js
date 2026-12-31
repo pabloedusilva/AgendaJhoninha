@@ -48,7 +48,8 @@ export function chavePublicaVapid() {
  return pushConfigurado() ? ambiente.VAPID_PUBLIC_KEY : null
 }
 
-function garantirVapid() {
+/** Garante o VAPID antes de um envio programado; false sem configuração. */
+export function garantirVapid() {
  if (!pushConfigurado()) return false
  if (!vapidConfigurado) {
  webpush.setVapidDetails(
@@ -256,15 +257,20 @@ export async function vincularInscricoesAoCliente(telefone) {
 // Envio
 // ---------------------------------------------------------------------
 
-async function buscarInscricoes(notificacao, agendamento) {
- if (notificacao.destino === 'cliente') {
+/** Inscrições ativas do cliente dono do telefone informado. */
+export async function buscarInscricoesCliente(telefone) {
  const { rows } = await consultar(
  `SELECT id, endpoint, chave_p256dh, chave_auth FROM inscricoes_push
  WHERE tipo = 'cliente' AND telefone = $1 AND ativa
  ORDER BY atualizado_em DESC LIMIT $2`,
- [agendamento.clienteTelefone, MAX_INSCRICOES_POR_PESSOA],
+ [telefone, MAX_INSCRICOES_POR_PESSOA],
  )
  return rows
+}
+
+async function buscarInscricoes(notificacao, agendamento) {
+ if (notificacao.destino === 'cliente') {
+ return buscarInscricoesCliente(agendamento.clienteTelefone)
  }
  const { rows } = await consultar(
  `SELECT id, endpoint, chave_p256dh, chave_auth FROM inscricoes_push
@@ -317,26 +323,33 @@ export async function enviarParaInscricao(
  const opcoes = {
  TTL: notificacao.ttlSegundos ?? 24 * 60 * 60,
  urgency: notificacao.urgencia ?? 'normal',
- // Topic aceita só caracteres seguros e até 32: usa o id sem hífens.
- topic: String(notificacao.agendamentoId).replace(/-/g, '').slice(0, 32),
+ // Topic aceita só caracteres seguros e até 32. Evento + id evita
+ // o serviço de push substituir confirmação, lembrete de 1 hora e
+ // reforço de 10 minutos um pelo outro.
+ topic: `${notificacao.evento}-${notificacao.agendamentoId}`
+ .replace(/[^A-Za-z0-9_-]/g, '')
+ .slice(0, 32),
  }
 
  let ultimoErro
- for (let tentativa = 1; tentativa <= TENTATIVAS_ENVIO; tentativa += 1) {
+ let ultimoTransitorio = false
+ const tentativasMaximas = notificacao.tentativasEnvio ?? TENTATIVAS_ENVIO
+ for (let tentativa = 1; tentativa <= tentativasMaximas; tentativa += 1) {
  try {
  await enviar(assinatura, payload, opcoes)
  await registrarSucesso(inscricao.id).catch(() => {})
- return { entregue: true }
+ return { entregue: true, expirada: false, transitorio: false }
  } catch (erro) {
  ultimoErro = erro
  const status = erro?.statusCode
  if (status === 404 || status === 410) {
  // Aparelho desinscreveu ou a inscrição expirou: limpar.
  await remover(inscricao.id).catch(() => {})
- return { entregue: false, expirada: true }
+ return { entregue: false, expirada: true, transitorio: false, status }
  }
  const transitorio = status === 429 || (status >= 500 && status < 600) || !status
- if (!transitorio || tentativa === TENTATIVAS_ENVIO) break
+ ultimoTransitorio = transitorio
+ if (!transitorio || tentativa === tentativasMaximas) break
  await dormir(ESPERA_BASE_MS * 2 ** (tentativa - 1))
  }
  }
@@ -346,7 +359,12 @@ export async function enviarParaInscricao(
  `Falha ao enviar push (${notificacao.evento}) para ${endpointResumido(inscricao.endpoint)}:`,
  ultimoErro?.statusCode ?? ultimoErro?.message ?? 'erro desconhecido',
  )
- return { entregue: false, expirada: false }
+ return {
+ entregue: false,
+ expirada: false,
+ transitorio: ultimoTransitorio,
+ status: ultimoErro?.statusCode ?? null,
+ }
 }
 
 /** Envia para várias inscrições respeitando a concorrência máxima. */

@@ -2,9 +2,9 @@
 // HTML sempre tenta a rede primeiro; bundles com hash ficam
 // cache-first; imagens de nome fixo revalidam em segundo plano.
 // API, outra origem e escrita nunca entram no cache.
-const CACHE_ESTRUTURA = 'agenda-dashboard-estrutura-v2'
-const CACHE_ARQUIVOS = 'agenda-dashboard-arquivos-v2'
-const ARQUIVOS_ESSENCIAIS = ['/', '/index.html', '/manifest.json', '/favicon/icon-192.png?v=3']
+const CACHE_ESTRUTURA = 'agenda-dashboard-estrutura-v3'
+const CACHE_ARQUIVOS = 'agenda-dashboard-arquivos-v3'
+const ARQUIVOS_ESSENCIAIS = ['/', '/index.html', '/manifest.json', '/favicon/icon-192.png?v=3', '/assets/images/logos/logo-320w.webp?v=3']
 const LIMITE_ARQUIVOS = 180
 
 async function limitarCache(nome, limite) {

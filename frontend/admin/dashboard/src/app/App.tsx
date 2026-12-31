@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect } from 'react'
-import { Routes, Route, Navigate, useNavigate } from 'react-router-dom'
+import { lazy, Suspense } from 'react'
+import { Routes, Route, Navigate } from 'react-router-dom'
 import DashboardLayout from './layout/DashboardLayout'
 import RequireAuth from './routes/guards/RequireAuth'
 import AuthLayout from '@auth/layout/AuthLayout'
@@ -24,26 +24,6 @@ const NotFoundPage = lazy(() => import('@barber/pages/NotFoundPage'))
 const OfflinePage = lazy(() => import('@barber/pages/offline/OfflinePage'))
 
 export default function App() {
-  const navigate = useNavigate()
-
-  useEffect(() => {
-    const goOffline = () => navigate('/offline', { replace: true })
-    const goOnline = () => {
-      if (window.location.hash.includes('/offline')) {
-        navigate('/dashboard', { replace: true })
-      }
-    }
-
-    if (!navigator.onLine) goOffline()
-
-    window.addEventListener('offline', goOffline)
-    window.addEventListener('online',  goOnline)
-    return () => {
-      window.removeEventListener('offline', goOffline)
-      window.removeEventListener('online',  goOnline)
-    }
-  }, [navigate])
-
   return (
     <Suspense fallback={null}>
       <Routes>

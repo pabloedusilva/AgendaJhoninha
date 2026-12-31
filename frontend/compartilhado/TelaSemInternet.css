@@ -1,0 +1,194 @@
+/*
+ * Tela sem internet compartilhada.
+ * Visual minimalista: somente logo, símbolo, textos, botão e
+ * rodapé sobre o fundo chapado já usado nos dois aplicativos.
+ * Sem card, sem borda e sem fundo decorativo; nenhum estilo
+ * existente é alterado.
+ */
+.tela-sem-internet {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: 100dvh;
+  overflow-y: auto;
+  padding:
+    max(1.25rem, env(safe-area-inset-top))
+    max(1rem, env(safe-area-inset-right))
+    max(1.25rem, env(safe-area-inset-bottom))
+    max(1rem, env(safe-area-inset-left));
+  background: var(--bg, #0f0f10);
+  color: var(--text, #f7f7f5);
+}
+
+.tela-sem-internet__conteudo {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(100%, 30rem);
+  margin: auto 0;
+  text-align: center;
+  animation: tela-sem-internet-entrar 0.45s ease both;
+}
+
+.tela-sem-internet__logo {
+  display: block;
+  width: min(46vw, 180px);
+  height: auto;
+  margin: 0 auto 2rem;
+  object-fit: contain;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+/* Somente o símbolo: sem fundo, sem borda e sem círculo. */
+.tela-sem-internet__icone {
+  display: grid;
+  place-items: center;
+  margin: 0 auto 1.25rem;
+  color: var(--gold, #c9953b);
+}
+
+.tela-sem-internet__icone svg {
+  display: block;
+  width: 4.5rem;
+  height: 4.5rem;
+  overflow: visible;
+}
+
+/* Respiro do corte diagonal: mesma cor do fundo chapado. */
+.tela-sem-internet__icone-corte {
+  stroke: var(--bg, #0f0f10);
+  stroke-width: 6;
+}
+
+.tela-sem-internet__icone--voltou {
+  color: var(--wa, #25d366);
+}
+
+.tela-sem-internet__textos {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.tela-sem-internet__titulo {
+  margin: 0;
+  color: var(--text, #f7f7f5);
+  font-size: clamp(1.75rem, 7vw, 2.5rem);
+  font-weight: 700;
+  line-height: 1.12;
+  outline: none;
+}
+
+.tela-sem-internet__descricao {
+  margin: 0;
+  color: var(--text-dim, #cfcfcb);
+  font-size: 1rem;
+  line-height: 1.6;
+}
+
+.tela-sem-internet__aviso {
+  margin: 0;
+  color: #fca5a5;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+/* Dicas minimalistas: só texto, sem caixa e sem marcadores. */
+.tela-sem-internet__dicas {
+  display: grid;
+  gap: 0.3rem;
+  margin: 1.5rem 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted, #8b8b86);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.tela-sem-internet__acoes {
+  display: grid;
+  justify-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  margin-top: 1.75rem;
+}
+
+.tela-sem-internet__botao {
+  width: min(100%, 18rem);
+  min-height: 3.25rem;
+  padding-inline: 1.5rem;
+  font-size: 1rem;
+}
+
+.tela-sem-internet__botao svg {
+  width: 1.2rem;
+  height: 1.2rem;
+  flex: none;
+}
+
+.tela-sem-internet__botao:focus-visible {
+  outline: 3px solid rgb(201 149 59 / 55%);
+  outline-offset: 3px;
+}
+
+.tela-sem-internet__botao:disabled {
+  cursor: wait;
+  opacity: 0.72;
+}
+
+.tela-sem-internet__girando {
+  animation: tela-sem-internet-girar 0.8s linear infinite;
+}
+
+.tela-sem-internet__rodape {
+  margin: 1.5rem 0 0;
+  color: var(--muted, #8b8b86);
+  font-size: 0.8rem;
+  letter-spacing: 0.03em;
+  text-align: center;
+}
+
+.tela-sem-internet__rodape strong {
+  color: var(--gold, #c9953b);
+  font-weight: 600;
+}
+
+@keyframes tela-sem-internet-entrar {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes tela-sem-internet-girar {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 480px) {
+  .tela-sem-internet__logo {
+    width: min(42vw, 150px);
+    margin-bottom: 1.5rem;
+  }
+
+  .tela-sem-internet__icone svg {
+    width: 3.75rem;
+    height: 3.75rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tela-sem-internet__conteudo,
+  .tela-sem-internet__girando {
+    animation: none;
+  }
+}
