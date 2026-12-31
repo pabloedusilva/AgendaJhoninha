@@ -63,6 +63,11 @@ services:
         sync: false
       - key: VAPID_SUBJECT
         sync: false # ex.: mailto:contato@seudominio.com.br
+      # Segredo do cron externo (a cada minuto) que processa os
+      # lembretes push de 1 hora e 10 minutos e acorda a API.
+      # Gerar um valor longo e aleatório; nunca commitar.
+      - key: SEGREDO_CRON_LEMBRETES_PUSH
+        sync: false
 
   # --- AgendaJhoninha - App - Frontend ---
   - type: web

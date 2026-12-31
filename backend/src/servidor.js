@@ -8,6 +8,10 @@ import { criarApp } from './app.js'
 import { ambiente } from './config/ambiente.js'
 import { pool } from './database/conexao.js'
 import { verificarEsquemaDeploy } from './database/esquema.js'
+import {
+  iniciarProcessadorLembretesPush,
+  pararProcessadorLembretesPush,
+} from './modulos/notificacoes-push/lembretes.servico.js'
 
 // As migrations atuais (sessões, foto, cancelamento e RLS) são obrigatórias:
 // sem ela o servidor NÃO sobe, em vez de autenticar no esquema
@@ -50,6 +54,9 @@ function enderecosRedeLocal() {
   return [...enderecos].sort()
 }
 
+// Relógio interno dos lembretes push (apoio ao cron externo).
+iniciarProcessadorLembretesPush()
+
 const servidor = criarApp().listen(
   ambiente.PORT,
   // Bind explícito: o proxy do Render precisa alcançar o processo
@@ -91,6 +98,7 @@ const servidor = criarApp().listen(
 
 async function encerrar(sinal) {
   console.log(`Recebido ${sinal}, encerrando...`)
+  pararProcessadorLembretesPush()
   servidor.close(async () => {
     await pool.end()
     process.exit(0)

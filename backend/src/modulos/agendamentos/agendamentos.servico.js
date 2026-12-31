@@ -16,6 +16,10 @@ import {
  vincularInscricoesAoCliente,
 } from '../notificacoes-push/notificacoes-push.servico.js'
 import {
+ sincronizarLembretesAgendamento,
+ sincronizarLembretesSemBloquear,
+} from '../notificacoes-push/lembretes.servico.js'
+import {
  criarNotificacaoAdmin,
  dispararPushDaNotificacao,
 } from '../notificacoes/notificacoes.servico.js'
@@ -117,6 +121,11 @@ export async function criarAgendamento({ barbeiroId, servicoId, data, hora, clie
  },
  { executor: (sql, parametros) => cliente.query(sql, parametros), dispararPush: false },
  )
+ // Lembretes de 1 hora e 10 minutos na mesma transação: agendamento
+ // confirmado nunca nasce sem a fila programada.
+ await sincronizarLembretesAgendamento(rows[0].id, {
+ executor: (sql, parametros) => cliente.query(sql, parametros),
+ })
  const { rows: completos } = await cliente.query(`${SELECAO_AGENDAMENTO} WHERE a.id = $1`, [rows[0].id])
  return formatarAgendamento(completos[0])
  }).then((agendamento) => {
@@ -208,6 +217,7 @@ export async function cancelarAgendamentoDoCliente(id, telefone) {
  if (atuais[0]?.status === 'cancelado') return formatarAgendamento(atuais[0])
  throw conflito('Este agendamento já foi alterado. Atualize a página.')
  }
+ await sincronizarLembretesSemBloquear(id)
  // Notificação interna + push equivalente ao administrador, num
  // fluxo só (sem disparo separado que duplicaria o aviso).
  await criarNotificacaoAdmin({
@@ -289,6 +299,8 @@ export async function alterarStatusAgendamento(id, novoStatus) {
  }
  
  const atualizado = await buscarAgendamentoAdmin(id)
+ // Cancelar/concluir/faltar cancela a fila; reativar reprograma.
+ await sincronizarLembretesSemBloquear(id)
  invalidarCacheDisponibilidade()
  
  // Avisos ao cliente conforme a ação do barbeiro. Concluir o

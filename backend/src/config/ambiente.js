@@ -86,6 +86,13 @@ const esquemaAmbiente = z.object({
   VAPID_PUBLIC_KEY: opcional(z.string().regex(/^[A-Za-z0-9_-]{80,120}$/, 'VAPID_PUBLIC_KEY inválida (base64url)')),
   VAPID_PRIVATE_KEY: opcional(z.string().regex(/^[A-Za-z0-9_-]{40,60}$/, 'VAPID_PRIVATE_KEY inválida (base64url)')),
   VAPID_SUBJECT: opcional(z.string().refine((valor) => valor.startsWith('mailto:') || valor.startsWith('https://'), 'VAPID_SUBJECT deve começar com mailto: ou https://')),
+  // Segredo do cron externo que acorda a API a cada minuto para
+  // processar lembretes push. Opcional: sem ele, o endpoint interno
+  // fica desligado e só o relógio interno processa enquanto a API
+  // estiver acordada. Nunca vai para o navegador nem para o Git.
+  SEGREDO_CRON_LEMBRETES_PUSH: opcional(
+    z.string().min(32).max(200).regex(/^\S+$/, 'SEGREDO_CRON_LEMBRETES_PUSH sem espaços'),
+  ),
 }).superRefine((dados, contexto) => {
   // Cada URL pública e cada origem precisa ser exatamente
   // esquema://host[:porta], sem caminho, consulta ou credenciais:
