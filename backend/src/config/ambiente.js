@@ -93,6 +93,13 @@ const esquemaAmbiente = z.object({
   SEGREDO_CRON_LEMBRETES_PUSH: opcional(
     z.string().min(32).max(200).regex(/^\S+$/, 'SEGREDO_CRON_LEMBRETES_PUSH sem espaços'),
   ),
+  // Segredo próprio do cron que conclui agendamentos vencidos sem
+  // marcação manual. Separado do segredo dos lembretes para cada
+  // tarefa poder ser revogada sem derrubar a outra. Sem ele, só o
+  // relógio interno processa enquanto a API estiver acordada.
+  SEGREDO_CRON_CONCLUSAO_AUTOMATICA: opcional(
+    z.string().min(32).max(200).regex(/^\S+$/, 'SEGREDO_CRON_CONCLUSAO_AUTOMATICA sem espaços'),
+  ),
 }).superRefine((dados, contexto) => {
   // Cada URL pública e cada origem precisa ser exatamente
   // esquema://host[:porta], sem caminho, consulta ou credenciais:

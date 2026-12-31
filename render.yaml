@@ -68,6 +68,11 @@ services:
       # Gerar um valor longo e aleatório; nunca commitar.
       - key: SEGREDO_CRON_LEMBRETES_PUSH
         sync: false
+      # Segredo próprio do cron (a cada minuto) que conclui
+      # agendamentos vencidos sem marcação manual do painel.
+      # Gerar outro valor longo e aleatório; nunca commitar.
+      - key: SEGREDO_CRON_CONCLUSAO_AUTOMATICA
+        sync: false
 
   # --- AgendaJhoninha - App - Frontend ---
   - type: web
