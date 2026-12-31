@@ -24,6 +24,7 @@ const TABELAS_OBRIGATORIAS = [
   'notificacoes',
   'inscricoes_push',
   'avisos_clientes',
+  'lembretes_push_agendamento',
 ]
 
 let esquemaConfirmado = false

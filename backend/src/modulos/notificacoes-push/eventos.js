@@ -125,6 +125,38 @@ export function notificacoesDoEvento(evento, agendamento) {
 }
 
 /**
+ * Textos dos lembretes programados. O corpo traz serviço, barbeiro
+ * e hora local da barbearia; nenhum telefone ou dado pessoal entra
+ * no payload exibido na tela bloqueada.
+ */
+export function notificacaoDoLembrete(tipo, agendamento) {
+ const quando = `${dataCurta(agendamento.data)} às ${agendamento.hora}`
+ if (tipo === 'lembrete_1_hora') {
+ return montar({
+ evento: tipo,
+ destino: 'cliente',
+ titulo: 'Seu horário é daqui a 1 hora',
+ corpo: `${agendamento.servicoNome} com ${agendamento.barbeiroNome} em ${quando}. Te esperamos!`,
+ agendamento,
+ urgencia: 'high',
+ ttlSegundos: 50 * 60,
+ })
+ }
+ if (tipo === 'lembrete_10_minutos') {
+ return montar({
+ evento: tipo,
+ destino: 'cliente',
+ titulo: 'Faltam 10 minutos para seu horário',
+ corpo: `${agendamento.servicoNome} com ${agendamento.barbeiroNome} às ${agendamento.hora}. Te esperamos!`,
+ agendamento,
+ urgencia: 'high',
+ ttlSegundos: 9 * 60,
+ })
+ }
+ return null
+}
+
+/**
  * Payload JSON enviado ao navegador. O service worker usa esses campos
  * para exibir a notificação e abrir o destino ao tocar nela.
  */

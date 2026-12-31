@@ -7,6 +7,7 @@ import { rotaNaoEncontrada, tratarErros } from './middlewares/erros.js'
 import { cabecalhosSeguranca, corsConfigurado, limiteGlobal } from './middlewares/seguranca.js'
 import { rotasPublicas } from './rotas/publicas.js'
 import { rotasAdmin } from './rotas/admin.js'
+import { rotasInternas } from './rotas/internas.js'
 import { registrarRotasSaude } from './rotas/saude.js'
 import { naoGuardarResposta, registrarTempoResposta } from './middlewares/desempenho.js'
 import { ambiente } from './config/ambiente.js'
@@ -31,6 +32,7 @@ export function criarApp() {
   // consulta da tela de carregamento dos frontends e do Render.
   registrarRotasSaude(app)
 
+  app.use('/api/interno', rotasInternas)
   app.use('/api/publico', rotasPublicas)
   app.use('/api/admin', rotasAdmin)
 
