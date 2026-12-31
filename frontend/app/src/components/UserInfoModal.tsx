@@ -58,7 +58,7 @@ export default function UserInfoModal({ isOpen, onClose, onSubmit }: UserInfoMod
           </div>
           <form className="grid gap-4" onSubmit={handleSubmit}>
           <Input
-            label="Nome completo"
+            label="Nome e sobrenome"
             name="name"
             type="text"
             autoComplete="name"
@@ -83,19 +83,27 @@ export default function UserInfoModal({ isOpen, onClose, onSubmit }: UserInfoMod
             value={phoneInput}
             onChange={(e) => {
               const digits = e.target.value.replace(/\D/g, '').slice(0, 11)
-              const dd = digits.slice(0, 2)
-              const rest = digits.slice(2)
-              let left = ''
-              let right = ''
-              if (rest.length >= 9) {
-                left = rest.slice(0, 5)
-                right = rest.slice(5, 9)
+              
+              if (digits.length === 0) {
+                setPhoneInput('')
               } else {
-                left = rest.slice(0, 4)
-                right = rest.slice(4, 8)
+                const dd = digits.slice(0, 2)
+                const rest = digits.slice(2)
+                let left = ''
+                let right = ''
+                
+                if (rest.length >= 9) {
+                  left = rest.slice(0, 5)
+                  right = rest.slice(5, 9)
+                } else {
+                  left = rest.slice(0, 4)
+                  right = rest.slice(4, 8)
+                }
+                
+                const formatted = `(${dd}${rest ? ') ' : ''}${left}${right ? '-' + right : ''}`
+                setPhoneInput(formatted)
               }
-              const formatted = dd ? `(${dd}) ${left}${right ? '-' + right : ''}` : ''
-              setPhoneInput(formatted)
+              
               if (errors.phone) setErrors((prev) => ({ ...prev, phone: undefined }))
             }}
             error={errors.phone}
