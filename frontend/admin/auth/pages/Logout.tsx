@@ -8,7 +8,7 @@ export default function Logout() {
   const jaSaiu = useRef(false)
 
   useEffect(() => {
-    document.title = 'Logout'
+    document.title = 'AgendaJhoninha - Dashboard'
     if (jaSaiu.current) return
     jaSaiu.current = true
     sair().finally(() => navigate('/login', { replace: true }))

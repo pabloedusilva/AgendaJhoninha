@@ -1,0 +1,238 @@
+name: Backup (Cloudflare R2)
+
+on:
+  schedule:
+    # A cada 6 horas: 00:00, 06:00, 12:00, 18:00 UTC
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      retention_override:
+        description: 'Sobrescrever retenção (deixe vazio para usar padrão)'
+        required: false
+        type: string
+
+env:
+  NODE_VERSION: '20'
+  BACKUP_RETENTION_DAYS: 30
+  BACKUP_RETENTION_WEEKS: 8
+  BACKUP_RETENTION_MONTHS: 12
+
+jobs:
+  backup:
+    name: Backup completo do banco
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v4
+        with:
+          clean: true
+          ref: feature/backup-cloudflare-r2
+
+      - name: Configurar Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Instalar dependências
+        working-directory: backend
+        run: npm ci --omit=dev
+
+      - name: Instalar cliente PostgreSQL (pg_dump)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Desabilitar IPv6 completamente
+        run: |
+          echo "Desabilitando IPv6..."
+          sudo sysctl -w net.ipv6.conf.all.disable_ipv6=1
+          sudo sysctl -w net.ipv6.conf.default.disable_ipv6=1
+          sudo sysctl -w net.ipv6.conf.lo.disable_ipv6=1
+          echo "Verificando se IPv6 está desabilitado..."
+          cat /proc/sys/net/ipv6/conf/all/disable_ipv6
+          echo "Testando resolução DNS..."
+          ping -c 1 db.ejxfwwrlaoelikzmrits.supabase.co || true
+          echo "IPv6 configurado com sucesso"
+
+      - name: Forçar resolução IPv4 via /etc/hosts
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          echo "Extraindo hostname do DATABASE_URL..."
+          HOSTNAME=$(echo "$DATABASE_URL" | sed -E 's|postgresql://[^@]+@([^:/]+).*|\1|')
+          echo "Hostname: $HOSTNAME"
+          
+          echo "Resolvendo hostname para IPv4..."
+          
+          # Método 1: dig
+          echo "Tentando com dig..."
+          IPV4=$(dig +short A "$HOSTNAME" 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -n1)
+          
+          if [ -z "$IPV4" ]; then
+            echo "dig falhou. Tentando com host..."
+            # Método 2: host
+            IPV4=$(host -t A "$HOSTNAME" 2>/dev/null | grep "has address" | head -n1 | awk '{print $4}')
+          fi
+          
+          if [ -z "$IPV4" ]; then
+            echo "host falhou. Tentando com nslookup..."
+            # Método 3: nslookup
+            IPV4=$(nslookup "$HOSTNAME" 2>/dev/null | grep -A1 "Name:" | tail -n1 | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | head -n1)
+          fi
+          
+          if [ -z "$IPV4" ]; then
+            echo "nslookup falhou. Tentando com getent..."
+            # Método 4: getent (força IPv4 via ahostsv4)
+            IPV4=$(getent ahostsv4 "$HOSTNAME" 2>/dev/null | head -n1 | awk '{print $1}')
+          fi
+          
+          if [ -z "$IPV4" ]; then
+            echo "ERRO: Nenhum método conseguiu resolver IPv4 para $HOSTNAME"
+            echo "Tentando mostrar informações de debug:"
+            echo "--- dig output ---"
+            dig "$HOSTNAME" || true
+            echo "--- host output ---"
+            host "$HOSTNAME" || true
+            echo "--- getent output ---"
+            getent ahosts "$HOSTNAME" || true
+            exit 1
+          fi
+          
+          echo "IPv4 resolvido: $IPV4"
+          echo "$IPV4 $HOSTNAME" | sudo tee -a /etc/hosts
+          echo "Entrada adicionada ao /etc/hosts:"
+          grep -E "$HOSTNAME|supabase" /etc/hosts
+          echo "Testando resolução:"
+          getent hosts "$HOSTNAME"
+
+      - name: Verificar variáveis obrigatórias
+        run: |
+          echo "Verificando secrets..."
+          if [ -z "${{ secrets.DATABASE_URL }}" ]; then
+            echo "ERRO: DATABASE_URL não configurada"
+            exit 1
+          fi
+          if [ -z "${{ secrets.R2_ENDPOINT }}" ]; then
+            echo "ERRO: R2_ENDPOINT não configurado"
+            exit 1
+          fi
+          if [ -z "${{ secrets.R2_ACCESS_KEY_ID }}" ]; then
+            echo "ERRO: R2_ACCESS_KEY_ID não configurado"
+            exit 1
+          fi
+          if [ -z "${{ secrets.R2_SECRET_ACCESS_KEY }}" ]; then
+            echo "ERRO: R2_SECRET_ACCESS_KEY não configurado"
+            exit 1
+          fi
+          if [ -z "${{ secrets.R2_BUCKET }}" ]; then
+            echo "ERRO: R2_BUCKET não configurado"
+            exit 1
+          fi
+          if [ -z "${{ secrets.BACKUP_CHAVE_CRIPTOGRAFIA }}" ]; then
+            echo "ERRO: BACKUP_CHAVE_CRIPTOGRAFIA não configurada"
+            exit 1
+          fi
+          echo "Todas as variáveis obrigatórias estão configuradas"
+
+      - name: Executar backup
+        working-directory: backend
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          BACKUP_CHAVE_CRIPTOGRAFIA: ${{ secrets.BACKUP_CHAVE_CRIPTOGRAFIA }}
+          BACKUP_RETENTION_DAYS: ${{ env.BACKUP_RETENTION_DAYS }}
+          BACKUP_RETENTION_WEEKS: ${{ env.BACKUP_RETENTION_WEEKS }}
+          BACKUP_RETENTION_MONTHS: ${{ env.BACKUP_RETENTION_MONTHS }}
+        run: |
+          echo "Iniciando backup..."
+          # Forçar uso apenas de IPv4 no Node.js e pg_dump
+          export NODE_OPTIONS="--dns-result-order=ipv4first"
+          npm run criar-backup
+          echo "Backup concluído com sucesso"
+
+      - name: Verificar backup recém-criado
+        working-directory: backend
+        env:
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          BACKUP_CHAVE_CRIPTOGRAFIA: ${{ secrets.BACKUP_CHAVE_CRIPTOGRAFIA }}
+        run: |
+          echo "Verificando integridade do backup..."
+          npm run verificar-backup
+          echo "Verificação concluída com sucesso"
+
+  sincronizar-neon:
+    name: Sincronizar com Neon Tech
+    runs-on: ubuntu-latest
+    needs: backup
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+      SYNC_MODE: incremental
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: true
+          ref: feature/backup-cloudflare-r2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Instalar dependências
+        run: npm ci --omit=dev
+
+      - name: Sincronizar dados com Neon
+        run: |
+          echo "Iniciando sincronização com Neon Tech..."
+          npm run sincronizar-neon
+          echo "Sincronização concluída"
+
+  verificacao-diaria:
+    name: Verificação diária de backup atrasado
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event.schedule == '0 0 * * *'
+
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Instalar dependências
+        working-directory: backend
+        run: npm ci --omit=dev
+
+      - name: Verificar se backup está atrasado
+        working-directory: backend
+        env:
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          echo "Verificando atraso de backup..."
+          npm run verificar-backup -- --max-hours 8
+          echo "Backup está atualizado"

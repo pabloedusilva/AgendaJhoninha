@@ -1,11 +1,13 @@
 /**
  * Catálogo público e administração de barbeiros, serviços,
- * horários de funcionamento, bloqueios, perfil e notificações.
+ * horários de funcionamento, bloqueios e perfil.
+ * (Notificações do painel vivem em modulos/notificacoes.)
  */
 import { consultar, comTransacao } from '../../database/conexao.js'
 import { dataLocalDe, diaDaSemanaLocal, horaLocalDe, localParaUtc } from '../../utilitarios/datas.js'
 import { naoEncontrado } from '../../utilitarios/erros.js'
 import { cacheAplicacao } from '../../utilitarios/cache.js'
+import { normalizarFotoProfissional, normalizarImagemServico } from './imagens-servicos.js'
 
 // Leituras quentes e quase estáticas ficam em cache com tempos otimizados:
 // - Perfil/Loja: 5s (muda raramente mas precisa ser responsivo para toggles)
@@ -27,13 +29,26 @@ export function invalidarCacheDisponibilidade() {
   cacheAplicacao.invalidar('estatisticas')
 }
 
-export const formatarBarbeiro = (linha) => ({
-  id: linha.id,
-  nome: linha.nome,
-  especialidade: linha.especialidade,
-  fotoUrl: linha.foto_url ?? undefined,
-  ativo: linha.ativo,
-})
+export const formatarBarbeiro = (linha) => {
+  // Foto enviada pela dashboard mora em fotos_barbeiros e é servida
+  // pela API com a versão do conteúdo na URL (cache longo sem foto
+  // velha). Sem envio, vale a URL externa antiga; sem nenhuma das
+  // duas, fotoUrl fica indefinido e a tela mostra a imagem padrão
+  // do profissional da pasta global.
+  const fotoEnviada = linha.foto_checksum
+    ? `/api/publico/barbeiros/${linha.id}/foto?v=${String(linha.foto_checksum).slice(0, 16)}`
+    : null
+  const fotoExterna = normalizarFotoProfissional(linha.foto_url)
+  return {
+    id: linha.id,
+    nome: linha.nome,
+    especialidade: linha.especialidade,
+    // Logo antiga gravada no banco volta como a logo atual (sem 404).
+    fotoUrl: fotoEnviada ?? fotoExterna,
+    fotoOrigem: fotoEnviada ? 'enviada' : fotoExterna ? 'externa' : 'sem-imagem',
+    ativo: linha.ativo,
+  }
+}
 
 export const formatarServico = (linha) => ({
   id: linha.id,
@@ -42,15 +57,20 @@ export const formatarServico = (linha) => ({
   precoCentavos: linha.preco_centavos,
   preco: linha.preco_centavos / 100,
   duracaoMinutos: linha.duracao_minutos,
-  imagemUrl: linha.imagem_url ?? undefined,
+  // Normaliza na saída: registro antigo em formato variante volta
+  // sempre no caminho canônico que os dois frontends servem.
+  imagemUrl: normalizarImagemServico(linha.imagem_url) ?? undefined,
   ativo: linha.ativo,
 })
 
 export async function listarBarbeiros({ apenasAtivos = true } = {}) {
   return cacheAplicacao.obter(`catalogo:barbeiros:${apenasAtivos ? 'ativos' : 'todos'}`, CACHE_CATALOGO_MS, async () => {
     const { rows } = await consultar(
-      `SELECT id, nome, especialidade, foto_url, ativo FROM barbeiros
-        ${apenasAtivos ? 'WHERE ativo = TRUE' : ''} ORDER BY ordem, nome`,
+      `SELECT b.id, b.nome, b.especialidade, b.foto_url, b.ativo,
+              f.checksum AS foto_checksum
+         FROM barbeiros b
+         LEFT JOIN fotos_barbeiros f ON f.barbeiro_id = b.id
+        ${apenasAtivos ? 'WHERE b.ativo = TRUE' : ''} ORDER BY b.ordem, b.nome`,
     )
     return rows.map(formatarBarbeiro)
   })
@@ -93,21 +113,44 @@ export async function criarBarbeiro(dados) {
 }
 
 export async function atualizarBarbeiro(id, dados) {
-  const { rows } = await consultar(
-    `UPDATE barbeiros SET
-       nome = COALESCE($2, nome),
-       especialidade = COALESCE($3, especialidade),
-       foto_url = COALESCE($4, foto_url),
-       ativo = COALESCE($5, ativo),
-       ordem = COALESCE($6, ordem),
-       atualizado_em = now()
-     WHERE id = $1 RETURNING id, nome, especialidade, foto_url, ativo`,
-    [id, dados.nome ?? null, dados.especialidade ?? null, dados.fotoUrl ?? null, dados.ativo ?? null, dados.ordem ?? null],
-  )
-  if (!rows[0]) throw naoEncontrado('Barbeiro')
+  // fotoUrl presente (URL externa antiga ou null para "sem imagem")
+  // substitui a foto enviada; ausente, a foto atual fica como está.
+  // Barbeiro e foto mudam na mesma transação, sem estado no meio.
+  const barbeiro = await comTransacao(async (cliente) => {
+    const { rows } = await cliente.query(
+      `UPDATE barbeiros SET
+         nome = COALESCE($2, nome),
+         especialidade = COALESCE($3, especialidade),
+         foto_url = CASE WHEN $4 THEN $5 ELSE foto_url END,
+         ativo = COALESCE($6, ativo),
+         ordem = COALESCE($7, ordem),
+         atualizado_em = now()
+       WHERE id = $1
+       RETURNING id, nome, especialidade, foto_url, ativo`,
+      [
+        id,
+        dados.nome ?? null,
+        dados.especialidade ?? null,
+        dados.fotoUrl !== undefined,
+        dados.fotoUrl ?? null,
+        dados.ativo ?? null,
+        dados.ordem ?? null,
+      ],
+    )
+    if (!rows[0]) throw naoEncontrado('Barbeiro')
+    if (dados.fotoUrl !== undefined) {
+      await cliente.query('DELETE FROM fotos_barbeiros WHERE barbeiro_id = $1', [id])
+      return formatarBarbeiro(rows[0])
+    }
+    const { rows: fotos } = await cliente.query(
+      'SELECT checksum FROM fotos_barbeiros WHERE barbeiro_id = $1',
+      [id],
+    )
+    return formatarBarbeiro({ ...rows[0], foto_checksum: fotos[0]?.checksum ?? null })
+  })
   invalidarCacheCatalogo()
   invalidarCacheDisponibilidade()
-  return formatarBarbeiro(rows[0])
+  return barbeiro
 }
 
 export async function criarServico(dados) {
@@ -317,34 +360,6 @@ export async function resumoPublico() {
     horarios,
   }
   return perfilPublico
-}
-
-export async function listarNotificacoes(limite = 50) {
-  const { rows } = await consultar(
-    `SELECT id, tipo, titulo, mensagem, agendamento_id, lida, criado_em
-       FROM notificacoes ORDER BY criado_em DESC LIMIT $1`,
-    [limite],
-  )
-  return rows.map((linha) => ({
-    id: linha.id,
-    tipo: linha.tipo,
-    titulo: linha.titulo,
-    mensagem: linha.mensagem,
-    agendamentoId: linha.agendamento_id ?? undefined,
-    lida: linha.lida,
-    criadoEm: new Date(linha.criado_em).toISOString(),
-  }))
-}
-
-/** Marca todas as não lidas de uma vez: uma consulta, não N simultâneas. */
-export async function marcarTodasNotificacoesLidas() {
-  const { rowCount } = await consultar('UPDATE notificacoes SET lida = TRUE WHERE lida = FALSE')
-  return rowCount
-}
-
-export async function marcarNotificacaoLida(id) {
-  const { rowCount } = await consultar('UPDATE notificacoes SET lida = TRUE WHERE id = $1', [id])
-  if (rowCount === 0) throw naoEncontrado('Notificação')
 }
 
 export async function estatisticas() {

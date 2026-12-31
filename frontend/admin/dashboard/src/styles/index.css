@@ -92,9 +92,11 @@
     @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full font-semibold border border-border transition-all duration-200; 
     position: relative;
   }
-  .btn:hover { @apply -translate-y-px shadow-lg; }
+  .btn:hover:not(:disabled) { @apply -translate-y-px shadow-lg; }
+  .btn:disabled { @apply opacity-40 cursor-not-allowed; }
   .btn-primary { @apply bg-gold text-[#1b1408] border-gold hover:bg-gold-600; }
   .btn-outline { @apply bg-transparent text-text border-border hover:bg-surface; }
+  .btn-outline:disabled { @apply bg-transparent hover:bg-transparent; }
   .btn-danger { @apply bg-red-600 text-white border-red-600 hover:bg-red-700; }
   .btn-success { @apply bg-green-600 text-white border-green-600 hover:bg-green-700; }
   .btn-text { @apply inline-flex items-center justify-center gap-2; }

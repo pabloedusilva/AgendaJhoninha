@@ -5,8 +5,10 @@
  */
 import { Router } from 'express'
 import { assincrono } from '../middlewares/erros.js'
-import { limiteAgendamento, limiteLeituraPublica, limiteInscricaoPush } from '../middlewares/seguranca.js'
+import { limiteAgendamento, limiteLeituraPublica, limiteInscricaoPush, limiteTelefoneCliente } from '../middlewares/seguranca.js'
 import { listarBarbeiros, listarServicos, resumoPublico } from '../modulos/catalogo/catalogo.servico.js'
+import { buscarFotoBarbeiro } from '../modulos/catalogo/foto-barbeiro.js'
+import { listarAvisosVigentes } from '../modulos/avisos/avisos.servico.js'
 import { horariosDoDia } from '../modulos/disponibilidade/disponibilidade.servico.js'
 import {
   cancelarAgendamentoDoCliente,
@@ -33,12 +35,13 @@ import { z } from 'zod'
 
 export const rotasPublicas = Router()
 
-// Catálogo público muda raramente: navegador/CDN podem reutilizar a
-// resposta por 30s (e servir a anterior por mais 60s enquanto
-// revalidam), tirando carga repetida da API e do banco. O ETag do
-// Express continua valendo para revalidação barata (304).
-function cachePublico(resposta, segundos = 30) {
-  resposta.set('Cache-Control', `public, max-age=${segundos}, stale-while-revalidate=60`)
+// Catálogo público sempre revalida antes de reutilizar a cópia.
+// Assim, nome, preço, serviço ou foto alterados no painel aparecem
+// na próxima abertura; se nada mudou, o ETag permite responder 304
+// sem baixar o corpo de novo. O cache curto com coalescência fica
+// só no servidor e é invalidado imediatamente em toda escrita.
+function cachePublico(resposta) {
+  resposta.set('Cache-Control', 'public, max-age=0, must-revalidate')
 }
 
 rotasPublicas.get(
@@ -50,12 +53,56 @@ rotasPublicas.get(
   }),
 )
 
+// Avisos vigentes do dia: revalidam como o catálogo, para aviso
+// novo ou desativado no painel aparecer na próxima abertura.
+rotasPublicas.get(
+  '/avisos',
+  limiteLeituraPublica,
+  assincrono(async (_requisicao, resposta) => {
+    cachePublico(resposta)
+    resposta.json({ avisos: await listarAvisosVigentes() })
+  }),
+)
+
 rotasPublicas.get(
   '/barbeiros',
   limiteLeituraPublica,
   assincrono(async (_requisicao, resposta) => {
     cachePublico(resposta)
     resposta.json({ barbeiros: await listarBarbeiros() })
+  }),
+)
+
+// Foto enviada do profissional, servida do banco já em WebP
+// limitado. A URL carrega a versão do conteúdo (checksum), então o
+// cache pode ser longo e imutável: trocar a foto muda a URL.
+// Miniatura com ?tamanho=miniatura para cards pequenos.
+rotasPublicas.get(
+  '/barbeiros/:id/foto',
+  limiteLeituraPublica,
+  assincrono(async (requisicao, resposta) => {
+    const id = uuid.parse(requisicao.params.id)
+    const miniatura = requisicao.query.tamanho === 'miniatura'
+    const foto = await buscarFotoBarbeiro(id, { miniatura })
+    if (!foto) {
+      return resposta.status(404).json({
+        erro: { codigo: 'foto_nao_encontrada', mensagem: 'Foto não encontrada.' },
+      })
+    }
+    const etag = `"${foto.checksum}${miniatura ? '-miniatura' : ''}"`
+    resposta.set({
+      'Content-Type': foto.tipo_mime,
+      'Content-Length': foto.conteudo.length,
+      'Content-Disposition': 'inline; filename="foto-profissional.webp"',
+      'Cache-Control': 'public, max-age=31536000, immutable',
+      ETag: etag,
+      'X-Content-Type-Options': 'nosniff',
+      // Os frontends vivem em origens diferentes da API; sem isto o
+      // navegador bloquearia a foto dentro da página do cliente.
+      'Cross-Origin-Resource-Policy': 'cross-origin',
+    })
+    if (requisicao.get('if-none-match') === etag) return resposta.status(304).end()
+    return resposta.send(foto.conteudo)
   }),
 )
 
@@ -79,9 +126,10 @@ rotasPublicas.get(
   limiteLeituraPublica,
   assincrono(async (requisicao, resposta) => {
     const consulta = esquemaDisponibilidade.parse(requisicao.query)
-    // Grade muda com agendamentos: cache curtíssimo, só para absorver
-    // rajadas idênticas; a criação sempre valida no banco.
-    cachePublico(resposta, 5)
+    // Horário ocupado precisa sumir imediatamente: navegador e
+    // intermediários não guardam a grade. No servidor, a coalescência
+    // de poucos segundos absorve rajadas e toda escrita invalida.
+    resposta.set('Cache-Control', 'no-store')
     resposta.json(await horariosDoDia(consulta))
   }),
 )
@@ -98,7 +146,7 @@ rotasPublicas.post(
 
 rotasPublicas.get(
   '/agendamentos',
-  limiteLeituraPublica,
+  limiteTelefoneCliente,
   assincrono(async (requisicao, resposta) => {
     const { telefone: numero } = z.object({ telefone }).parse(requisicao.query)
     resposta.json({ agendamentos: await listarAgendamentosDoCliente(numero) })
@@ -107,6 +155,7 @@ rotasPublicas.get(
 
 rotasPublicas.patch(
   '/agendamentos/:id/cancelar',
+  limiteTelefoneCliente,
   limiteAgendamento,
   assincrono(async (requisicao, resposta) => {
     const id = uuid.parse(requisicao.params.id)

@@ -199,10 +199,10 @@ export default function NotificationSwipeItem({ item, onRemove }: Props) {
                 onClick={() => onRemove(item.id)}
                 onPointerDown={(e) => e.stopPropagation()}
                 className="hidden sm:inline-flex items-center justify-center text-[11px] font-semibold text-red-300/80 hover:text-red-200 transition-colors"
-                aria-label="Marcar notificação como lida"
-                title="Marcar como lida"
+                aria-label="Remover notificação"
+                title="Remover"
               >
-                Marcar como lida
+                Remover
               </button>
             </div>
           </div>

@@ -9,8 +9,11 @@ type Props = {
 }
 
 export default function NotificationsPanel({ isOpen, onClose }: Props) {
-  const { notifications, count, isLoading, error, refresh, markRead, markAllRead } =
+  const { notifications, count, isLoading, error, refresh, markAllRead, remove, removeAll } =
     useNotifications()
+  
+  // Verificar se há notificações não lidas
+  const hasUnread = notifications.some(n => !n.lida)
 
   const drawerRef = useRef<HTMLDivElement>(null)
   const [startY, setStartY] = useState(0)
@@ -113,14 +116,34 @@ export default function NotificationsPanel({ isOpen, onClose }: Props) {
               )}
             </h3>
 
-            <div className="flex items-center gap-2">
-              {count > 0 && (
-                <button type="button" className="btn btn-outline !px-3 !py-2 text-xs" onClick={markAllRead}>
-                  Marcar lidas
-                </button>
-              )}
+            <div className="flex items-center gap-3">
+              {/* Botão ícone: Marcar todas como lidas */}
+              <button 
+                type="button" 
+                className="w-9 h-9 rounded-xl flex items-center justify-center transition-colors flex-shrink-0 disabled:opacity-40 disabled:cursor-not-allowed text-text hover:text-gold hover:bg-surface/40"
+                onClick={markAllRead}
+                disabled={!hasUnread}
+                title={hasUnread ? 'Marcar todas como lidas' : 'Nenhuma notificação não lida'}
+                aria-label="Marcar todas como lidas"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 13l4 4L23 7" opacity="0.6" />
+                </svg>
+              </button>
+              
+              {/* Botão texto: Remover todas (sempre visível) */}
+              <button 
+                type="button" 
+                className="btn btn-outline !px-2.5 !py-1.5 text-xs whitespace-nowrap" 
+                onClick={removeAll}
+                disabled={notifications.length === 0}
+                title={notifications.length > 0 ? 'Remover todas as notificações' : 'Nenhuma notificação para remover'}
+              >
+                Remover todas
+              </button>
 
-              <button onClick={onClose} className="drawer-close" aria-label="Fechar">
+              <button onClick={onClose} className="drawer-close flex-shrink-0" aria-label="Fechar">
                 <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                 </svg>
@@ -153,7 +176,7 @@ export default function NotificationsPanel({ isOpen, onClose }: Props) {
               ) : (
                 <div className="grid gap-3">
                   {notifications.map((n) => (
-                    <NotificationSwipeItem key={n.id} item={n} onRemove={markRead} />
+                    <NotificationSwipeItem key={n.id} item={n} onRemove={remove} />
                   ))}
                 </div>
               )}
@@ -184,16 +207,37 @@ export default function NotificationsPanel({ isOpen, onClose }: Props) {
                 <p className="text-xs text-text-dim mt-0.5">{count === 0 ? 'Tudo em dia' : 'Agendamentos recentes'}</p>
               </div>
 
-              <div className="flex items-center gap-2">
-                {count > 0 && (
-                  <button type="button" className="btn btn-outline !px-3 !py-2 text-xs" onClick={markAllRead}>
-                    Marcar lidas
-                  </button>
-                )}
+              <div className="flex items-center gap-3">
+                {/* Botão ícone: Marcar todas como lidas */}
+                <button 
+                  type="button" 
+                  className="w-9 h-9 rounded-xl flex items-center justify-center transition-colors flex-shrink-0 disabled:opacity-40 disabled:cursor-not-allowed text-text hover:text-gold hover:bg-surface/40"
+                  onClick={markAllRead}
+                  disabled={!hasUnread}
+                  title={hasUnread ? 'Marcar todas como lidas' : 'Nenhuma notificação não lida'}
+                  aria-label="Marcar todas como lidas"
+                >
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 13l4 4L23 7" opacity="0.6" />
+                  </svg>
+                </button>
+                
+                {/* Botão texto: Remover todas (sempre visível) */}
+                <button 
+                  type="button" 
+                  className="btn btn-outline !px-3 !py-2 text-xs whitespace-nowrap" 
+                  onClick={removeAll}
+                  disabled={notifications.length === 0}
+                  title={notifications.length > 0 ? 'Remover todas as notificações' : 'Nenhuma notificação para remover'}
+                >
+                  Remover todas
+                </button>
+                
                 <button
                   type="button"
                   onClick={onClose}
-                  className="w-9 h-9 rounded-xl border border-border bg-surface/40 hover:bg-surface/60 transition-colors flex items-center justify-center"
+                  className="w-9 h-9 rounded-xl border border-border bg-surface/40 hover:bg-surface/60 transition-colors flex items-center justify-center flex-shrink-0"
                   aria-label="Fechar"
                 >
                   <svg className="w-5 h-5 text-text-dim" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -228,7 +272,7 @@ export default function NotificationsPanel({ isOpen, onClose }: Props) {
                 <div className="max-h-[520px] overflow-y-auto scroll-container scrollbar-modern pr-1">
                   <div className="grid gap-3">
                     {notifications.map((n) => (
-                      <NotificationSwipeItem key={n.id} item={n} onRemove={markRead} />
+                      <NotificationSwipeItem key={n.id} item={n} onRemove={remove} />
                     ))}
                   </div>
                 </div>

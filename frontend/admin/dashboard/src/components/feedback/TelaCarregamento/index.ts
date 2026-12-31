@@ -1,0 +1,1 @@
+export { TelaCarregamento } from './TelaCarregamento'

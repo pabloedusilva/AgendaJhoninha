@@ -1,12 +1,16 @@
 {
-  "name": "barber-dashboard",
+  "name": "agendajhoninha-dashboard-frontend",
+  "description": "AgendaJhoninha - Dashboard - frontend",
   "version": "1.0.0",
   "private": true,
   "type": "module",
   "scripts": {
+    "predev": "node ../../imagens/gerar-icones-pwa.mjs",
     "dev": "vite",
+    "prebuild": "node ../../imagens/gerar-icones-pwa.mjs",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test src/utils/agendamentoEmAndamento.test.ts"
   },
   "dependencies": {
     "lucide-react": "^0.560.0",
@@ -21,8 +25,12 @@
     "@vitejs/plugin-react": "^4.3.3",
     "autoprefixer": "^10.4.20",
     "postcss": "^8.4.49",
+    "sharp": "^0.35.6",
     "tailwindcss": "^3.4.15",
     "typescript": "^5.6.3",
     "vite": "^5.4.8"
+  },
+  "engines": {
+    "node": ">=22.9 <23"
   }
 }

@@ -1,0 +1,113 @@
+/*
+ * Tela de carregamento universal (modal fullscreen).
+ * Reutiliza as variáveis e o botão já existentes do aplicativo
+ * (--bg-soft preto carvão, --gold, .btn .btn-primary); nenhum
+ * estilo existente é alterado. A logo NÃO tem animação: só o
+ * texto "Carregando..." pulsa, como pedido.
+ */
+.tela-carregamento {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.75rem;
+  padding: 2rem 1.5rem 4.5rem;
+  background: var(--bg-soft, #121212);
+  color: var(--text, #f7f7f5);
+  text-align: center;
+  opacity: 1;
+  transition: opacity 0.55s ease, transform 0.55s ease;
+}
+
+.tela-carregamento--saindo {
+  opacity: 0;
+  transform: scale(1.04);
+  pointer-events: none;
+}
+
+/* Anti-flash: logo, texto e rodapé entram suaves quando o
+ * limiar passa; antes disso a tela é só o fundo preto liso. */
+.tela-carregamento__revelar {
+  animation: tela-carregamento-revelar 0.45s ease both;
+}
+
+@keyframes tela-carregamento-revelar {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.tela-carregamento__logo {
+  width: min(52vw, 230px);
+  height: auto;
+  object-fit: contain;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.tela-carregamento__texto {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-dim, #cfcfcb);
+  animation: tela-carregamento-pulso 1.6s ease-in-out infinite;
+}
+
+.tela-carregamento__pontos::after {
+  content: '';
+  animation: tela-carregamento-pontos 1.6s steps(4, end) infinite;
+}
+
+@keyframes tela-carregamento-pulso {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+@keyframes tela-carregamento-pontos {
+  0% { content: ''; }
+  25% { content: '.'; }
+  50% { content: '..'; }
+  75% { content: '...'; }
+}
+
+.tela-carregamento__falha {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.5rem;
+  max-width: 26rem;
+}
+
+.tela-carregamento__falha-titulo {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: #ef4444;
+}
+
+.tela-carregamento__rodape {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: max(1.25rem, env(safe-area-inset-bottom));
+  margin: 0;
+  font-size: 0.8rem;
+  letter-spacing: 0.03em;
+  color: var(--muted, #8b8b86);
+}
+
+.tela-carregamento__rodape strong {
+  color: var(--gold, #c9953b);
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tela-carregamento { transition: opacity 0.2s ease; }
+  .tela-carregamento__texto,
+  .tela-carregamento__pontos::after,
+  .tela-carregamento__revelar { animation: none; }
+}

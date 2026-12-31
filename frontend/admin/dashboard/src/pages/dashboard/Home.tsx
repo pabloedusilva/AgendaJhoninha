@@ -1,6 +1,7 @@
 import { useEffect, useState, useMemo, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import CurrentBookingHighlight from '@/components/bookings/CurrentBookingHighlight'
+import { selecionarAgendamentoEmAndamento } from '../../utils/agendamentoEmAndamento'
 import type { Booking } from '@barber/types/bookings'
 import {
   hojeLocal,
@@ -22,7 +23,7 @@ export default function DashboardHome() {
   const [now, setNow] = useState(new Date())
 
   useEffect(() => {
-    document.title = 'Agenda Jhoninha | Home'
+    document.title = 'AgendaJhoninha - Dashboard'
   }, [])
 
   const loadDashboardData = useCallback(async () => {
@@ -32,7 +33,9 @@ export default function DashboardHome() {
       const [stats, barbeiros, agendamentosHoje] = await Promise.all([
         obterEstatisticas(),
         listarBarbeiros(),
-        listarAgendamentos({ data: hojeLocal(), status: 'confirmado', limite: 500 }),
+        // Sem filtro de status: a regra de "em andamento" precisa
+        // enxergar cancelados/faltas/concluídos para achar o próximo válido.
+        listarAgendamentos({ data: hojeLocal(), limite: 500 }),
       ])
       setEstatisticas(stats)
       setTotalBarbeiros(barbeiros.filter((b) => b.ativo).length)
@@ -56,20 +59,11 @@ export default function DashboardHome() {
     return () => clearInterval(timer)
   }, [])
 
-  // Próximo agendamento confirmado de hoje
-  const currentBooking = useMemo(() => {
-    const currentTime = now.getHours() * 60 + now.getMinutes()
-    const scheduled = bookings
-      .filter((b) => b.status === 'scheduled')
-      .map((b) => {
-        const [hours, minutes] = b.time.split(':').map(Number)
-        return { ...b, minutesFromNow: hours * 60 + minutes - currentTime }
-      })
-      .filter((b) => b.minutesFromNow >= 0)
-      .sort((a, b) => a.minutesFromNow - b.minutesFromNow)
-
-    return scheduled.length > 0 ? scheduled[0] : null
-  }, [bookings, now])
+  // Em andamento: somente durante a duração do serviço (início até o fim programado)
+  const currentBooking = useMemo(
+    () => selecionarAgendamentoEmAndamento(bookings, now),
+    [bookings, now],
+  )
 
   if (isLoading) {
     return (
@@ -133,20 +127,16 @@ export default function DashboardHome() {
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4 md:gap-6 animate-fade-in-delayed">
         {/* Agendamentos Hoje - DESTACADO */}
         <div className="stat-card card-hover group relative overflow-hidden bg-gradient-to-br from-gold/5 via-bg-soft to-bg-soft border-gold/30 shadow-lg shadow-gold/5 hover:shadow-gold/10 transition-all duration-300 hover:border-gold/50 col-span-2 md:col-span-2 lg:col-span-1">
-          {/* Subtle glow effect */}
           <div className="absolute inset-0 bg-gradient-to-br from-gold/10 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500"></div>
-          
-          <div className="relative z-10">
-            <div className="flex items-start justify-between min-h-[2.5rem]">
-              <p className="text-gold text-sm font-bold leading-tight">Hoje</p>
-              <div className="text-gold group-hover:scale-110 transition-transform flex-shrink-0">
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-              </div>
+          <div className="relative z-10 flex items-start justify-between min-h-[2.5rem]">
+            <p className="text-gold text-sm font-bold leading-tight">Hoje</p>
+            <div className="text-gold group-hover:scale-110 transition-transform flex-shrink-0">
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
             </div>
-            <p className="text-3xl font-bold text-gold drop-shadow-[0_0_8px_rgba(212,175,55,0.3)] whitespace-nowrap">{estatisticas?.hojeConfirmados ?? 0}</p>
           </div>
+          <p className="relative z-10 text-2xl lg:text-3xl font-bold text-gold drop-shadow-[0_0_8px_rgba(212,175,55,0.3)] whitespace-nowrap">{estatisticas?.hojeConfirmados ?? 0}</p>
         </div>
 
         {/* Total Barbeiros */}
@@ -159,7 +149,7 @@ export default function DashboardHome() {
               </svg>
             </div>
           </div>
-          <p className="text-3xl font-bold text-text whitespace-nowrap">{totalBarbeiros}</p>
+          <p className="text-2xl lg:text-3xl font-bold text-text whitespace-nowrap">{totalBarbeiros}</p>
         </div>
 
         {/* Concluídos hoje */}
@@ -172,7 +162,7 @@ export default function DashboardHome() {
               </svg>
             </div>
           </div>
-          <p className="text-3xl font-bold text-text whitespace-nowrap">{estatisticas?.hojeConcluidos ?? 0}</p>
+          <p className="text-2xl lg:text-3xl font-bold text-text whitespace-nowrap">{estatisticas?.hojeConcluidos ?? 0}</p>
         </div>
 
         {/* Próximos agendamentos */}
@@ -185,7 +175,7 @@ export default function DashboardHome() {
               </svg>
             </div>
           </div>
-          <p className="text-3xl font-bold text-text whitespace-nowrap">{estatisticas?.proximos ?? 0}</p>
+          <p className="text-2xl lg:text-3xl font-bold text-text whitespace-nowrap">{estatisticas?.proximos ?? 0}</p>
         </div>
 
         {/* Agendamentos do Mês */}
@@ -198,12 +188,9 @@ export default function DashboardHome() {
               </svg>
             </div>
           </div>
-          <p className="text-3xl font-bold text-text whitespace-nowrap">{estatisticas?.mesConcluidos ?? 0}</p>
+          <p className="text-2xl lg:text-3xl font-bold text-text whitespace-nowrap">{estatisticas?.mesConcluidos ?? 0}</p>
           <p className="text-xs text-gold mt-1 whitespace-nowrap">
-            {((estatisticas?.mesReceitaCentavos ?? 0) / 100).toLocaleString('pt-BR', {
-              style: 'currency',
-              currency: 'BRL',
-            })}
+            <span className="text-[10px]">R$</span> {((estatisticas?.mesReceitaCentavos ?? 0) / 100).toFixed(2)}
           </p>
         </div>
       </div>

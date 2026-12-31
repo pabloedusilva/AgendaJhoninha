@@ -3,13 +3,14 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import Input from './ui/Input'
 import Button from './ui/Button'
 import { useAuth } from '../hooks/useAuth'
-import { mensagemDeErro } from '@barber/lib/api'
+import { mensagemDeErro, obterUsuarioLembrado } from '@barber/lib/api'
 
 export default function LoginForm() {
   const navigate = useNavigate()
   const location = useLocation()
   const { entrar } = useAuth()
-  const [username, setUsername] = useState('')
+  const [username, setUsername] = useState(() => obterUsuarioLembrado())
+  const [manterConectado, setManterConectado] = useState(true)
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
@@ -20,7 +21,7 @@ export default function LoginForm() {
     setErro(null)
     setEnviando(true)
     try {
-      await entrar(username.trim(), password)
+      await entrar(username.trim(), password, manterConectado)
       const destino = (location.state as { de?: string } | null)?.de
       navigate(destino && destino !== '/login' ? destino : '/dashboard', { replace: true })
     } catch (error) {
@@ -71,6 +72,16 @@ export default function LoginForm() {
           )}
         </button>
       </div>
+
+      <label className="flex items-center gap-2 cursor-pointer">
+        <input
+          type="checkbox"
+          checked={manterConectado}
+          onChange={(e) => setManterConectado(e.target.checked)}
+          className="w-5 h-5 rounded border-border bg-surface text-gold focus:ring-2 focus:ring-gold/60"
+        />
+        <span className="text-sm text-text">Salvar entrada e manter conectado neste aparelho</span>
+      </label>
 
       {erro && (
         <div

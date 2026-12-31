@@ -25,6 +25,17 @@ export default function BookingCard({ booking, onCancel }: BookingCardProps) {
   })
 
   const status = statusConfig[booking.status]
+  // Texto sutil de quem cancelou, só em agendamento cancelado com
+  // autor registrado; cancelamento antigo sem autor não ganha
+  // explicação inventada. O nome vem do registro do servidor e o
+  // React exibe como texto, sem interpretar HTML.
+  const textoCancelamento = booking.status !== 'cancelado'
+    ? null
+    : booking.canceladoPor === 'profissional'
+      ? 'Cancelado pelo profissional.'
+      : booking.canceladoPor === 'cliente'
+        ? `Cancelado por ${booking.canceladoPorNome?.trim() || booking.clienteNome}.`
+        : null
   // Só dá para cancelar agendamento confirmado que ainda não aconteceu
   const podeCancelar = booking.status === 'confirmado' && new Date(booking.inicio).getTime() > Date.now()
 
@@ -57,6 +68,19 @@ export default function BookingCard({ booking, onCancel }: BookingCardProps) {
             </span>
           </div>
         </div>
+
+        {textoCancelamento && (
+          <div className="pt-2 border-t border-border flex items-center gap-2">
+            {booking.canceladoPor === 'profissional' && (
+              <svg className="w-4 h-4 text-red-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+            )}
+            <p className="text-xs text-red-400 font-medium">
+              {textoCancelamento}
+            </p>
+          </div>
+        )}
 
         {podeCancelar && onCancel && (
           <div className="pt-2 border-t border-border">

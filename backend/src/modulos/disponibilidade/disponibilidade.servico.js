@@ -85,12 +85,12 @@ export async function horariosDoDia({ barbeiroId, servicoId, data, agora = new D
          COALESCE((SELECT json_agg(json_build_object('abre', abre::text, 'fecha', fecha::text) ORDER BY abre)
                      FROM horarios_funcionamento
                     WHERE barbeiro_id = $1 AND dia_semana = $3), '[]'::json) AS periodos,
-         COALESCE((SELECT json_agg(json_build_object('inicio', inicio, 'fim', fim))
-                     FROM (SELECT inicio, fim FROM agendamentos
+         COALESCE((SELECT json_agg(json_build_object('inicio', inicio, 'fim', fim, 'motivo', motivo))
+                     FROM (SELECT inicio, fim, NULL::text as motivo FROM agendamentos
                             WHERE barbeiro_id = $1 AND status IN ('confirmado', 'concluido')
                               AND tstzrange(inicio, fim) && tstzrange($4, $5)
                            UNION ALL
-                           SELECT inicio, fim FROM bloqueios
+                           SELECT inicio, fim, motivo FROM bloqueios
                             WHERE (barbeiro_id = $1 OR barbeiro_id IS NULL)
                               AND tstzrange(inicio, fim) && tstzrange($4, $5)) ocupados), '[]'::json) AS ocupados`,
       [barbeiroId, servicoId, diaDaSemanaLocal(data), inicioDia, fimDia],
@@ -107,6 +107,7 @@ export async function horariosDoDia({ barbeiroId, servicoId, data, agora = new D
       ocupados: linha.ocupados.map((ocupado) => ({
         inicio: new Date(ocupado.inicio),
         fim: new Date(ocupado.fim),
+        motivo: ocupado.motivo,
       })),
     }
   })
@@ -114,6 +115,35 @@ export async function horariosDoDia({ barbeiroId, servicoId, data, agora = new D
   // sempre com o relógio da requisição atual.
   const limiteMinimo = new Date(agora.getTime() + ANTECEDENCIA_MINIMA_MINUTOS * 60_000)
   const horarios = []
+  
+  // Se não há períodos de funcionamento, retorna vazio
+  if (base.periodos.length === 0) {
+    return { data, duracaoMinutos: base.duracaoMinutos, horarios: [], motivo: null }
+  }
+  
+  // Verifica se há bloqueio que cobre todos os períodos de funcionamento
+  const inicioDia = localParaUtc(data, '00:00')
+  const todosOsPeriodosBloqueados = base.periodos.every((periodo) => {
+    const inicioPeriodo = localParaUtc(data, periodo.abre)
+    const fimPeriodo = localParaUtc(data, periodo.fecha)
+    
+    // Verifica se algum bloqueio cobre completamente este período
+    return base.ocupados.some((ocupado) => {
+      return ocupado.inicio <= inicioPeriodo && ocupado.fim >= fimPeriodo
+    })
+  })
+  
+  if (todosOsPeriodosBloqueados) {
+    // Encontra o bloqueio com motivo (se houver)
+    const bloqueioComMotivo = base.ocupados.find((ocupado) => ocupado.motivo)
+    return { 
+      data, 
+      duracaoMinutos: base.duracaoMinutos, 
+      horarios: [],
+      motivo: bloqueioComMotivo?.motivo || null
+    }
+  }
+  
   for (const periodo of base.periodos) {
     let atual = periodo.abre
     while (minutosDaHora(atual) + base.duracaoMinutos <= minutosDaHora(periodo.fecha)) {
@@ -124,7 +154,7 @@ export async function horariosDoDia({ barbeiroId, servicoId, data, agora = new D
       atual = somarMinutosHora(atual, base.duracaoMinutos)
     }
   }
-  return { data, duracaoMinutos: base.duracaoMinutos, horarios }
+  return { data, duracaoMinutos: base.duracaoMinutos, horarios, motivo: null }
 }
 
 /** Confere, dentro da transação, se o intervalo cabe no funcionamento e está livre. */

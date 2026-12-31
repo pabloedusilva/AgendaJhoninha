@@ -53,7 +53,7 @@ let registroPromise: Promise<ServiceWorkerRegistration> | null = null
 /** Registra o service worker uma única vez. */
 export function registrarServiceWorker(): Promise<ServiceWorkerRegistration> {
   if (!registroPromise) {
-    registroPromise = navigator.serviceWorker.register('/sw.js')
+    registroPromise = navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })
   }
   return registroPromise
 }
@@ -83,7 +83,7 @@ async function inscricaoAtual(): Promise<PushSubscription | null> {
 }
 
 // Cache simples para evitar requisições duplicadas
-let cacheEstado: { estado: EstadoPush; timestamp: number; telefone?: string } | null = null
+let cacheEstado: { estado: EstadoPush; timestamp: number; telefone?: string | null } | null = null
 const CACHE_DURACAO_MS = 5000 // 5 segundos de cache
 
 // Controle de requisições em andamento (deduplicate)

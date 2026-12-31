@@ -16,7 +16,7 @@ export default function ListServices() {
   const [isDeleting, setIsDeleting] = useState(false)
 
   useEffect(() => {
-    document.title = 'Agenda Jhoninha | Serviços'
+    document.title = 'AgendaJhoninha - Dashboard'
   }, [])
 
   const handleOpenAddModal = () => {

@@ -2,12 +2,14 @@ import { useEffect } from 'react'
 import { Navigate } from 'react-router-dom'
 import LoginForm from '../components/LoginForm'
 import { useAuth } from '../hooks/useAuth'
+import { LOGO, LOGO_SRCSET } from '@imagens/catalogo'
+import ImageWithFallback from '../../dashboard/src/components/ui/ImageWithFallback'
 
 export default function Login() {
   const { administrador, carregando } = useAuth()
 
   useEffect(() => {
-    document.title = 'Login';
+    document.title = 'AgendaJhoninha - Dashboard';
   }, []);
 
   // Sessão restaurada pelo cookie: não precisa passar pelo login.
@@ -22,10 +24,17 @@ export default function Login() {
           {/* Logo e Header */}
           <div className="text-center mb-8 animate-fade-in">
             <div className="flex justify-center mb-6">
-              <img 
-                src="/assets/images/logos/logo.png" 
-                alt="Logo" 
-                className="w-[140px] sm:w-[160px] h-auto"
+              <ImageWithFallback
+                src={LOGO}
+                srcSet={LOGO_SRCSET}
+                sizes="(max-width: 639px) 140px, 160px"
+                alt="Logo"
+                containerClassName="imagem-otimizada--inline w-[140px] sm:w-[160px] aspect-square rounded-3xl"
+                transparente
+                className="w-full h-full object-contain"
+                width={800}
+                height={800}
+                prioridade
               />
             </div>
             <h1 className="font-display text-4xl sm:text-5xl text-gold mb-2 tracking-wide">

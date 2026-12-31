@@ -1,10 +1,11 @@
 import { Outlet, NavLink, useLocation } from 'react-router-dom'
 import { useState, useEffect } from 'react'
-import { useOfflineDetection } from '@barber/hooks/useOfflineDetection'
 import NotificationsBell from '@barber/components/notifications/NotificationsBell'
 import NotificationsPanel from '@barber/components/notifications/NotificationsPanel'
 import { useNotifications } from '@barber/features/notifications/hooks/useNotifications'
 import LogoutButton from '@auth/components/LogoutButton'
+import { LOGO, LOGO_SRCSET } from '@imagens/catalogo'
+import ImageWithFallback from '../ui/ImageWithFallback'
 
 // ── NavItem definition ────────────────────────────────────────────────────────
 interface NavItem {
@@ -37,7 +38,7 @@ const navItems: NavItem[] = [
     path: '/historico',
     icon: (
       <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
       </svg>
     ),
   },
@@ -47,6 +48,17 @@ const navItems: NavItem[] = [
     icon: (
       <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14.121 14.121L19 19m-7-7l7-7m-7 7l-2.879 2.879M12 12L9.121 9.121m0 5.758a3 3 0 10-4.243 4.243 3 3 0 004.243-4.243zm0-5.758a3 3 0 10-4.243-4.243 3 3 0 004.243 4.243z" />
+      </svg>
+    ),
+  },
+  {
+    label: 'Avisos',
+    path: '/avisos',
+    icon: (
+      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 3 2.5 20h19L12 3Z" />
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v5" />
+        <circle cx="12" cy="17" r="1" fill="currentColor" stroke="none" />
       </svg>
     ),
   },
@@ -99,8 +111,6 @@ export default function NavbarV2() {
 
   const { count: notificationsCount } = useNotifications()
 
-  useOfflineDetection()
-
   // Close sidebar when route changes
   const location = useLocation()
   useEffect(() => {
@@ -130,13 +140,18 @@ export default function NavbarV2() {
 
         {/* Logo Header */}
         <div className="w-full mb-4 px-2">
-          <div className="relative w-full aspect-[16/9] overflow-hidden rounded-lg">
-            <img
-              src="/assets/images/logos/jhoninhadocorte.png"
-              alt="Jhoninha do Corte"
-              className="w-full h-full object-contain"
-            />
-          </div>
+          <ImageWithFallback
+            src={LOGO}
+            srcSet={LOGO_SRCSET}
+            sizes="200px"
+            alt="Jhoninha do Corte"
+            containerClassName="relative w-full aspect-[16/9] rounded-lg"
+            transparente
+            className="w-full h-full object-contain"
+            width={800}
+            height={800}
+            prioridade
+          />
         </div>
 
         {/* Divider */}

@@ -1,0 +1,76 @@
+/*
+ * Imagem otimizada: placeholder borrado nos tons existentes da dashboard
+ * (--surface/--border/--gold) enquanto o arquivo carrega, sem pular
+ * o layout; a imagem só aparece, com fade e desfoque suave, depois
+ * do carregamento real. Nenhum estilo existente é alterado.
+ */
+.imagem-otimizada {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  background: var(--surface, #1c1c1c);
+}
+
+.imagem-otimizada--inline { display: inline-block; }
+
+/* Logo: nenhum fundo atrás da imagem. O placeholder vira só um
+   brilho dourado suave e transparente, sem retângulo visível. */
+.imagem-otimizada--transparente {
+  background: transparent;
+  overflow: visible;
+}
+
+.imagem-otimizada--transparente .imagem-otimizada__placeholder {
+  background: radial-gradient(circle at 50% 50%, rgba(201, 149, 59, 0.14), transparent 65%);
+  background-size: 100% 100%;
+  animation: none;
+}
+
+.imagem-otimizada--transparente .imagem-otimizada__img {
+  background: transparent;
+}
+
+.imagem-otimizada__placeholder {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background:
+    radial-gradient(circle at 30% 25%, rgba(201, 149, 59, 0.16), transparent 55%),
+    linear-gradient(110deg, var(--surface, #1c1c1c) 35%, #262626 50%, var(--surface, #1c1c1c) 65%);
+  background-size: 100% 100%, 220% 100%;
+  filter: blur(2px);
+  animation: imagem-otimizada-brilho 1.4s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes imagem-otimizada-brilho {
+  from { background-position: 0 0, 120% 0; }
+  to { background-position: 0 0, -120% 0; }
+}
+
+.imagem-otimizada__img {
+  opacity: 0;
+  filter: blur(14px) saturate(0.85);
+  transform: scale(1.03);
+  transition:
+    opacity 0.45s ease,
+    filter 0.45s ease,
+    transform 0.45s ease;
+}
+
+.imagem-otimizada__img--carregada {
+  opacity: 1;
+  filter: blur(0) saturate(1);
+  transform: scale(1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .imagem-otimizada--inline { display: inline-block; }
+
+.imagem-otimizada__placeholder { animation: none; }
+  .imagem-otimizada__img {
+    filter: none;
+    transform: none;
+    transition: opacity 0.15s ease;
+  }
+}
