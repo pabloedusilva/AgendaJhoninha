@@ -20,6 +20,7 @@ import { naoGuardarResposta } from '../src/middlewares/desempenho.js'
 
 const SEGREDO_LEMBRETES = 'segredo-lembretes-de-teste-com-32-ou-mais'
 const SEGREDO_CONCLUSAO = 'segredo-conclusao-de-teste-com-32-ou-mais'
+const SEGREDO_LIMPEZA = 'segredo-limpeza-de-teste-com-32-ou-mais'
 
 const logs = []
 const registrar = {
@@ -31,6 +32,7 @@ let servidor
 let urlBase
 let comportamentoLembretes = async () => ({ configurado: true, enviadas: 0 })
 let comportamentoConclusao = async () => ({ concluidos: 0, lembretesCancelados: 0 })
+let comportamentoLimpeza = async () => ({ executado: true, excluidas: 0 })
 
 before(async () => {
   const app = express()
@@ -45,8 +47,10 @@ before(async () => {
     criarRotasInternas({
       segredoLembretes: SEGREDO_LEMBRETES,
       segredoConclusao: SEGREDO_CONCLUSAO,
+      segredoLimpezaNotificacoes: SEGREDO_LIMPEZA,
       processarLembretes: () => comportamentoLembretes(),
       concluirVencidos: () => comportamentoConclusao(),
+      limparNotificacoes: () => comportamentoLimpeza(),
       registrar,
     }),
   )
@@ -112,6 +116,22 @@ describe('rotas internas de cron com resposta mínima', () => {
     )
     assertRespostaMinima(resposta, 204)
     assert.equal(await resposta.text(), '')
+  })
+
+  it('limpeza de notificações: sucesso é 204 sem corpo e resumo só no log', async () => {
+    logs.length = 0
+    comportamentoLimpeza = async () => ({
+      executado: true,
+      excluidas: 12,
+      restantes: { notificacoes: 30, lembretesPush: 8 },
+      duracaoMs: 25,
+    })
+    const resposta = await chamar('/api/interno/notificacoes/limpar-antigas', SEGREDO_LIMPEZA)
+    assertRespostaMinima(resposta, 204)
+    assert.equal(await resposta.text(), '')
+    const registro = JSON.parse(logs.at(-1))
+    assert.equal(registro.evento, 'cron-limpeza-notificacoes-antigas')
+    assert.equal(registro.excluidas, 12)
   })
 
   it('segredo errado ou ausente é 401 sem corpo, sem processar', async () => {
@@ -182,6 +202,7 @@ describe('rotas internas de cron com resposta mínima', () => {
       for (const caminho of [
         '/api/interno/lembretes-push/processar',
         '/api/interno/agendamentos/concluir-vencidos',
+        '/api/interno/notificacoes/limpar-antigas',
       ]) {
         const resposta = await fetch(`${base}${caminho}`, {
           method: 'POST',
