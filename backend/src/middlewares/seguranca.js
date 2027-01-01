@@ -69,9 +69,17 @@ export const limiteGlobal = rateLimit({
   message: respostaLimite,
   // As rotas de saúde têm limite próprio (limiteSaude): a tela de
   // carregamento tenta de novo a cada 3s enquanto o backend acorda
-  // e não pode consumir o orçamento das rotas de verdade.
+  // e não pode consumir o orçamento das rotas de verdade. As rotas
+  // internas de cron também têm limite próprio (limiteCronInterno)
+  // e respondem só com status, sem cabeçalhos de rate limit.
   skip: (requisicao) =>
-    ['/health', '/api/health', '/api/saude'].includes(requisicao.path),
+    [
+      '/health',
+      '/api/health',
+      '/api/saude',
+      '/api/interno/lembretes-push/processar',
+      '/api/interno/agendamentos/concluir-vencidos',
+    ].includes(requisicao.path),
 })
 
 // Saúde pública (/health): teto alto para polling e novas
@@ -249,13 +257,16 @@ export function exigirOrigemPermitida(requisicao, _resposta, proximo) {
   return proximo()
 }
 
-// Cron interno dos lembretes push: uma chamada por minuto é o uso
-// legítimo; o teto finito impede transformar o endpoint em carga
-// contra o banco mesmo com o segredo vazado.
+// Crons internos (lembretes push e conclusão automática): uma
+// chamada por minuto é o uso legítimo; o teto finito impede
+// transformar o endpoint em carga contra o banco mesmo com o
+// segredo vazado. A resposta é só o status 429, sem corpo nem
+// cabeçalhos de rate limit, porque o chamador é o cron-job.org e
+// saída grande demais marca a execução como falha.
 export const limiteCronInterno = rateLimit({
   windowMs: 60_000,
   limit: 120,
-  standardHeaders: 'draft-7',
+  standardHeaders: false,
   legacyHeaders: false,
-  message: respostaLimite,
+  handler: (_requisicao, resposta) => resposta.status(429).end(),
 })

@@ -25,7 +25,19 @@ export function criarApp() {
   app.use(cabecalhosSeguranca)
   app.use(naoGuardarResposta)
   app.use(corsConfigurado)
-  app.use(express.json({ limit: '64kb' }))
+  // Os crons internos não enviam corpo: pular o parser JSON nessas
+  // rotas evita erro de corpo virar resposta JSON para o cron e
+  // mantém o contrato de responder só com o status HTTP.
+  const lerJson = express.json({ limit: '64kb' })
+  app.use((requisicao, resposta, proximo) => {
+    if (
+      requisicao.path === '/api/interno/lembretes-push/processar' ||
+      requisicao.path === '/api/interno/agendamentos/concluir-vencidos'
+    ) {
+      return proximo()
+    }
+    return lerJson(requisicao, resposta, proximo)
+  })
   app.use(limiteGlobal)
 
   // Saúde pública (/health, /api/health e /api/saude): primeira
