@@ -73,6 +73,11 @@ services:
       # Gerar outro valor longo e aleatório; nunca commitar.
       - key: SEGREDO_CRON_CONCLUSAO_AUTOMATICA
         sync: false
+      # Segredo próprio do cron diário de madrugada que limpa
+      # notificações antigas em lotes. Gerar outro valor longo e
+      # aleatório; nunca commitar nem colocar na URL.
+      - key: SEGREDO_CRON_LIMPEZA_NOTIFICACOES
+        sync: false
 
   # --- AgendaJhoninha - App - Frontend ---
   - type: web

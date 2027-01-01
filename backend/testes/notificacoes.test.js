@@ -1,6 +1,6 @@
 /**
  * Testes do fluxo unificado de notificações do painel:
- * - remover do modal oculta sem apagar do banco (sem DELETE);
+ * - remover do modal oculta sem apagar do banco na hora (sem DELETE);
  * - listagem só enxerga as visíveis;
  * - push do administrador nasce da notificação interna, sem duplicar
  *   com os eventos de agendamento (que ficam só com o cliente).
@@ -32,13 +32,14 @@ function executorFake(resposta) {
   return { executor, consultas }
 }
 
-describe('remover notificações do modal sem apagar do banco', () => {
+describe('remover notificações do modal sem apagar do banco na hora', () => {
   it('ocultar uma marca ocultada_em e nunca usa DELETE', async () => {
     const { executor, consultas } = executorFake({ rows: [{ id: 'abc' }], rowCount: 1 })
     const resultado = await ocultarNotificacao('abc', executor)
     assert.equal(resultado.ocultada, true)
     assert.match(consultas[0].sql, /UPDATE notificacoes/)
     assert.match(consultas[0].sql, /ocultada_em = COALESCE\(ocultada_em, now\(\)\)/)
+    assert.match(consultas[0].sql, /lida_em = COALESCE\(lida_em, now\(\)\)/)
     assert.doesNotMatch(consultas[0].sql, /DELETE/i)
     assert.deepEqual(consultas[0].parametros, ['abc'])
   })
@@ -54,6 +55,7 @@ describe('remover notificações do modal sem apagar do banco', () => {
     assert.equal(removidas, 7)
     assert.equal(consultas.length, 1)
     assert.match(consultas[0].sql, /WHERE ocultada_em IS NULL/)
+    assert.match(consultas[0].sql, /lida_em = COALESCE\(lida_em, now\(\)\)/)
     assert.doesNotMatch(consultas[0].sql, /DELETE/i)
   })
 
@@ -67,6 +69,7 @@ describe('remover notificações do modal sem apagar do banco', () => {
     const { executor, consultas } = executorFake({ rows: [], rowCount: 3 })
     assert.equal(await marcarTodasNotificacoesLidas(executor), 3)
     assert.match(consultas[0].sql, /ocultada_em IS NULL/)
+    assert.match(consultas[0].sql, /lida_em = COALESCE\(lida_em, now\(\)\)/)
   })
 
   it('migration 005 é idempotente e cria o índice das visíveis', () => {

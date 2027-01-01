@@ -20,6 +20,7 @@ import { ambiente } from '../config/ambiente.js'
 import { limiteCronInterno } from '../middlewares/seguranca.js'
 import { processarLembretesPush } from '../modulos/notificacoes-push/lembretes.servico.js'
 import { concluirAgendamentosVencidos } from '../modulos/agendamentos/conclusao-automatica.servico.js'
+import { limparNotificacoesAntigas } from '../modulos/notificacoes/limpeza-notificacoes.servico.js'
 import { ErroAplicacao } from '../utilitarios/erros.js'
 
 const impressao = (valor) => createHash('sha256').update(valor).digest()
@@ -120,8 +121,10 @@ function criarRotaCron({ segredo, processar, evento, registrar }) {
 export function criarRotasInternas({
   segredoLembretes = ambiente.SEGREDO_CRON_LEMBRETES_PUSH,
   segredoConclusao = ambiente.SEGREDO_CRON_CONCLUSAO_AUTOMATICA,
+  segredoLimpezaNotificacoes = ambiente.SEGREDO_CRON_LIMPEZA_NOTIFICACOES,
   processarLembretes = processarLembretesPush,
   concluirVencidos = concluirAgendamentosVencidos,
+  limparNotificacoes = limparNotificacoesAntigas,
   registrar = console,
 } = {}) {
   const rotas = Router()
@@ -143,6 +146,16 @@ export function criarRotasInternas({
       segredo: segredoConclusao,
       processar: concluirVencidos,
       evento: 'cron-conclusao-automatica',
+      registrar,
+    }),
+  )
+  rotas.post(
+    '/notificacoes/limpar-antigas',
+    limiteCronInterno,
+    criarRotaCron({
+      segredo: segredoLimpezaNotificacoes,
+      processar: limparNotificacoes,
+      evento: 'cron-limpeza-notificacoes-antigas',
       registrar,
     }),
   )

@@ -16,6 +16,10 @@ import {
   iniciarConclusaoAutomaticaAgendamentos,
   pararConclusaoAutomaticaAgendamentos,
 } from './modulos/agendamentos/conclusao-automatica.servico.js'
+import {
+  iniciarLimpezaNotificacoesAntigas,
+  pararLimpezaNotificacoesAntigas,
+} from './modulos/notificacoes/limpeza-notificacoes.servico.js'
 
 // As migrations atuais (sessões, foto, cancelamento e RLS) são obrigatórias:
 // sem ela o servidor NÃO sobe, em vez de autenticar no esquema
@@ -58,10 +62,12 @@ function enderecosRedeLocal() {
   return [...enderecos].sort()
 }
 
-// Relógios internos de apoio aos crons externos: lembretes push e
-// conclusão automática de agendamentos vencidos sem marcação manual.
+// Relógios internos de apoio aos crons externos: lembretes push,
+// conclusão automática de agendamentos vencidos sem marcação manual
+// e limpeza diária de notificações antigas de madrugada.
 iniciarProcessadorLembretesPush()
 iniciarConclusaoAutomaticaAgendamentos()
+iniciarLimpezaNotificacoesAntigas()
 
 const servidor = criarApp().listen(
   ambiente.PORT,
@@ -106,6 +112,7 @@ async function encerrar(sinal) {
   console.log(`Recebido ${sinal}, encerrando...`)
   pararProcessadorLembretesPush()
   pararConclusaoAutomaticaAgendamentos()
+  pararLimpezaNotificacoesAntigas()
   servidor.close(async () => {
     await pool.end()
     process.exit(0)

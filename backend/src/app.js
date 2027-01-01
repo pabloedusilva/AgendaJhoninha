@@ -32,7 +32,8 @@ export function criarApp() {
   app.use((requisicao, resposta, proximo) => {
     if (
       requisicao.path === '/api/interno/lembretes-push/processar' ||
-      requisicao.path === '/api/interno/agendamentos/concluir-vencidos'
+      requisicao.path === '/api/interno/agendamentos/concluir-vencidos' ||
+      requisicao.path === '/api/interno/notificacoes/limpar-antigas'
     ) {
       return proximo()
     }
