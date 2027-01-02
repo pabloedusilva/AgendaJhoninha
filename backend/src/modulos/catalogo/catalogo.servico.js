@@ -5,7 +5,7 @@
  */
 import { consultar, comTransacao } from '../../database/conexao.js'
 import { dataLocalDe, diaDaSemanaLocal, horaLocalDe, localParaUtc } from '../../utilitarios/datas.js'
-import { naoEncontrado } from '../../utilitarios/erros.js'
+import { ErroAplicacao, naoEncontrado, requisicaoInvalida } from '../../utilitarios/erros.js'
 import { cacheAplicacao } from '../../utilitarios/cache.js'
 import { normalizarFotoProfissional, normalizarImagemServico } from './imagens-servicos.js'
 
@@ -244,48 +244,146 @@ export async function definirFuncionamento(barbeiroId, periodos) {
   return listarFuncionamento(barbeiroId)
 }
 
-export async function listarBloqueios() {
-  const { rows } = await consultar(
-    `SELECT b.id, b.barbeiro_id, ba.nome AS barbeiro_nome, b.inicio, b.fim, b.motivo
-       FROM bloqueios b LEFT JOIN barbeiros ba ON ba.id = b.barbeiro_id
-      WHERE b.fim > now() ORDER BY b.inicio LIMIT 500`,
-  )
-  return rows.map((linha) => ({
-    id: linha.id,
-    barbeiroId: linha.barbeiro_id ?? undefined,
-    barbeiroNome: linha.barbeiro_nome ?? undefined,
-    inicio: new Date(linha.inicio).toISOString(),
-    fim: new Date(linha.fim).toISOString(),
-    data: dataLocalDe(new Date(linha.inicio)),
-    horaInicio: horaLocalDe(new Date(linha.inicio)),
-    horaFim: horaLocalDe(new Date(linha.fim)),
-    motivo: linha.motivo ?? undefined,
-  }))
-}
+const SELECAO_BLOQUEIO = `
+  SELECT b.id, b.barbeiro_id, ba.nome AS barbeiro_nome, b.inicio, b.fim, b.motivo
+    FROM bloqueios b LEFT JOIN barbeiros ba ON ba.id = b.barbeiro_id`
 
-export async function criarBloqueio({ barbeiroId, data, horaInicio, horaFim, motivo }) {
-  const { rows } = await consultar(
-    `WITH novo AS (
-       INSERT INTO bloqueios (barbeiro_id, inicio, fim, motivo)
-       VALUES ($1, $2, $3, $4) RETURNING id, barbeiro_id, inicio, fim, motivo
-     )
-     SELECT n.id, n.barbeiro_id, ba.nome AS barbeiro_nome, n.inicio, n.fim, n.motivo
-       FROM novo n LEFT JOIN barbeiros ba ON ba.id = n.barbeiro_id`,
-    [barbeiroId ?? null, localParaUtc(data, horaInicio), localParaUtc(data, horaFim), motivo ?? null],
-  )
-  invalidarCacheDisponibilidade()
-  const linha = rows[0]
+export function formatarBloqueio(linha) {
+  const inicio = new Date(linha.inicio)
+  const fim = new Date(linha.fim)
+  const dataInicio = dataLocalDe(inicio)
+  const dataFim = dataLocalDe(fim)
+  // Um período de dias inteiros termina à meia-noite do dia seguinte.
+  // Para a tela, o último dia bloqueado é o anterior a esse instante.
+  const ultimoDiaBloqueado = dataLocalDe(new Date(fim.getTime() - 1))
+  const horaInicio = horaLocalDe(inicio)
+  const horaFim = horaLocalDe(fim)
+  const quantidadeDias =
+    Math.round(
+      (Date.parse(`${ultimoDiaBloqueado}T00:00:00Z`) -
+        Date.parse(`${dataInicio}T00:00:00Z`)) /
+        86_400_000,
+    ) + 1
+
   return {
     id: linha.id,
     barbeiroId: linha.barbeiro_id ?? undefined,
     barbeiroNome: linha.barbeiro_nome ?? undefined,
-    inicio: new Date(linha.inicio).toISOString(),
-    fim: new Date(linha.fim).toISOString(),
-    data: dataLocalDe(new Date(linha.inicio)),
-    horaInicio: horaLocalDe(new Date(linha.inicio)),
-    horaFim: horaLocalDe(new Date(linha.fim)),
+    inicio: inicio.toISOString(),
+    fim: fim.toISOString(),
+    // `data` continua na resposta para não quebrar clientes antigos.
+    data: dataInicio,
+    dataInicio,
+    dataFim,
+    ultimoDiaBloqueado,
+    horaInicio,
+    horaFim,
+    periodo: ultimoDiaBloqueado > dataInicio,
+    diaInteiro: horaInicio === '00:00' && horaFim === '00:00',
+    quantidadeDias,
     motivo: linha.motivo ?? undefined,
   }
+}
+
+/**
+ * Converte o formato antigo de um dia e o novo período contínuo para
+ * o mesmo intervalo UTC já usado por disponibilidade e relatórios.
+ * Assim, férias de vários dias são um único bloqueio, sem duplicar
+ * linhas nem exigir migration.
+ */
+export function calcularIntervaloBloqueio(dados, agora = new Date()) {
+  const dataInicio = dados.data ?? dados.dataInicio
+  const dataFim = dados.data ?? dados.dataFim
+  const inicio = localParaUtc(dataInicio, dados.horaInicio)
+  const fim = localParaUtc(dataFim, dados.horaFim)
+
+  if (fim <= inicio) {
+    throw requisicaoInvalida('O fim do bloqueio deve ser depois do início.')
+  }
+  if (fim.getTime() - inicio.getTime() > 366 * 24 * 60 * 60 * 1000) {
+    throw requisicaoInvalida('O bloqueio pode ter no máximo 366 dias.')
+  }
+  if (fim <= agora) {
+    throw requisicaoInvalida('Este bloqueio já terminou. Escolha um período atual ou futuro.')
+  }
+  return { inicio, fim, dataInicio, dataFim }
+}
+
+export async function listarBloqueios() {
+  const { rows } = await consultar(
+    `${SELECAO_BLOQUEIO}
+      WHERE b.fim > now() ORDER BY b.inicio, b.fim LIMIT 500`,
+  )
+  return rows.map(formatarBloqueio)
+}
+
+export async function criarBloqueio(
+  dados,
+  { agora = new Date(), transacao = comTransacao } = {},
+) {
+  const { barbeiroId, motivo, confirmarConflitos = false } = dados
+  const { inicio, fim } = calcularIntervaloBloqueio(dados, agora)
+
+  const bloqueio = await transacao(async (cliente) => {
+    // A trava exclusiva combina com as travas compartilhadas da
+    // criação de agendamento: um cliente não consegue confirmar no
+    // mesmo instante em que o painel fecha aquele intervalo.
+    const chaveTrava = barbeiroId ? `agenda:barbeiro:${barbeiroId}` : 'agenda:global'
+    await cliente.query('SELECT pg_advisory_xact_lock(hashtext($1))', [chaveTrava])
+
+    if (barbeiroId) {
+      const { rows: barbeiros } = await cliente.query(
+        'SELECT 1 FROM barbeiros WHERE id = $1',
+        [barbeiroId],
+      )
+      if (!barbeiros[0]) throw naoEncontrado('Barbeiro')
+    }
+
+    // Repetir exatamente o mesmo bloqueio (clique duplo ou nova
+    // tentativa após falha de rede) devolve o registro existente.
+    const { rows: existentes } = await cliente.query(
+      `${SELECAO_BLOQUEIO}
+        WHERE b.barbeiro_id IS NOT DISTINCT FROM $1
+          AND b.inicio = $2 AND b.fim = $3
+        ORDER BY b.criado_em, b.id
+        LIMIT 1`,
+      [barbeiroId ?? null, inicio, fim],
+    )
+    if (existentes[0]) return formatarBloqueio(existentes[0])
+
+    if (!confirmarConflitos) {
+      const { rows: conflitos } = await cliente.query(
+        `SELECT count(*)::int AS total
+           FROM agendamentos
+          WHERE status = 'confirmado'
+            AND inicio < $2 AND fim > $1
+            AND ($3::uuid IS NULL OR barbeiro_id = $3)`,
+        [inicio, fim, barbeiroId ?? null],
+      )
+      const total = Number(conflitos[0]?.total ?? 0)
+      if (total > 0) {
+        throw new ErroAplicacao(
+          409,
+          'bloqueio_com_agendamentos',
+          `Existem ${total} agendamento${total === 1 ? '' : 's'} confirmado${total === 1 ? '' : 's'} neste intervalo. Eles não serão cancelados automaticamente. Confirme para criar o bloqueio mesmo assim.`,
+        )
+      }
+    }
+
+    const { rows } = await cliente.query(
+      `WITH novo AS (
+         INSERT INTO bloqueios (barbeiro_id, inicio, fim, motivo)
+         VALUES ($1, $2, $3, $4) RETURNING id, barbeiro_id, inicio, fim, motivo
+       )
+       SELECT n.id, n.barbeiro_id, ba.nome AS barbeiro_nome, n.inicio, n.fim, n.motivo
+         FROM novo n LEFT JOIN barbeiros ba ON ba.id = n.barbeiro_id`,
+      [barbeiroId ?? null, inicio, fim, motivo?.trim() || null],
+    )
+    return formatarBloqueio(rows[0])
+  })
+
+  invalidarCacheDisponibilidade()
+  return bloqueio
 }
 
 export async function removerBloqueio(id) {

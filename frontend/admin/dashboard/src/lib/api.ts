@@ -129,18 +129,30 @@ export interface BloqueioApi {
   barbeiroNome?: string
   inicio: string
   fim: string
+  /** Compatibilidade: primeiro dia local do bloqueio. */
   data: string
+  dataInicio: string
+  /** Data local do instante final; em dia inteiro, é o dia seguinte. */
+  dataFim: string
+  ultimoDiaBloqueado: string
   horaInicio: string
   horaFim: string
+  periodo: boolean
+  diaInteiro: boolean
+  quantidadeDias: number
   motivo?: string
 }
 
 export interface NovoBloqueio {
   barbeiroId?: string
-  data: string
+  /** Formato antigo de um dia; a tela nova usa dataInicio/dataFim. */
+  data?: string
+  dataInicio?: string
+  dataFim?: string
   horaInicio: string
   horaFim: string
   motivo?: string
+  confirmarConflitos?: boolean
 }
 
 export interface PerfilApi {

@@ -16,6 +16,8 @@ interface DeleteConfirmModalProps {
   onCancel: () => void
   /** Indica se a exclusão está em andamento */
   isDeleting?: boolean
+  /** Texto durante a confirmação (padrão: "Excluindo...") */
+  loadingLabel?: string
 }
 
 /**
@@ -44,6 +46,7 @@ export default function DeleteConfirmModal({
   onConfirm,
   onCancel,
   isDeleting = false,
+  loadingLabel = 'Excluindo...',
 }: DeleteConfirmModalProps) {
   // Fecha o modal ao pressionar ESC (exceto durante exclusão)
   useEffect(() => {
@@ -101,7 +104,7 @@ export default function DeleteConfirmModal({
             disabled={isDeleting}
             type="button"
           >
-            {isDeleting ? 'Excluindo...' : confirmLabel}
+            {isDeleting ? loadingLabel : confirmLabel}
           </button>
         </div>
       </div>
