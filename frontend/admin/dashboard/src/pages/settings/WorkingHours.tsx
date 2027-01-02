@@ -392,8 +392,8 @@ export default function WorkingHours() {
       <div className="animate-fade-in-delayed">
         <h2 className="text-2xl font-bold text-text mb-2">Bloqueios de Agenda</h2>
         <p className="text-sm text-text-dim mb-6">
-          Bloqueie horários específicos (folga, compromisso, manutenção). Sem profissional
-          selecionado, o bloqueio vale para toda a barbearia.
+          Bloqueie horários específicos (folga, compromisso, manutenção). O bloqueio pode ser 
+          aplicado a um profissional específico ou a toda a barbearia.
         </p>
 
         <form onSubmit={handleCriarBloqueio} className="card mb-6">
