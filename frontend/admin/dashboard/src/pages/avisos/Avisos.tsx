@@ -245,7 +245,7 @@ export default function Avisos() {
         <p className="text-text-dim">Mensagem que o cliente vê ao abrir o aplicativo</p>
       </div>
 
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(340px,0.8fr)] items-start">
+      <div className="grid gap-6 items-start">
         <form onSubmit={salvar} className="card grid gap-5 animate-fade-in-delayed">
           <div className="flex items-center justify-between gap-3">
             <h2 className="font-semibold text-lg">{editandoId ? 'Editar aviso' : 'Novo aviso'}</h2>
