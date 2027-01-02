@@ -59,6 +59,7 @@ import {
   listarAvisosAdmin,
   removerAviso,
 } from '../modulos/avisos/avisos.servico.js'
+import { gerarRelatorio } from '../modulos/relatorios/relatorios.servico.js'
 import {
   listarNotificacoes,
   marcarNotificacaoLida,
@@ -78,6 +79,7 @@ import {
   esquemaNovoAgendamento,
   esquemaPerfil,
   esquemaRegistrarPushAdmin,
+  esquemaRelatorio,
   esquemaRemoverPushAdmin,
   esquemaServico,
   esquemaStatus,
@@ -452,6 +454,17 @@ rotasAdmin.get(
   '/estatisticas',
   assincrono(async (_requisicao, resposta) => {
     resposta.json({ estatisticas: await estatisticas() })
+  }),
+)
+
+// Relatório completo da dashboard. Fica abaixo do exigirAdmin,
+// aceita somente o período local validado e devolve agregados,
+// sem telefone nem histórico bruto de clientes.
+rotasAdmin.get(
+  '/relatorios',
+  assincrono(async (requisicao, resposta) => {
+    const periodo = esquemaRelatorio.parse(requisicao.query)
+    resposta.json({ relatorio: await gerarRelatorio(periodo) })
   }),
 )
 

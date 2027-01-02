@@ -22,11 +22,14 @@ const CACHE_ESTATISTICAS_MS = 30_000
 
 export function invalidarCacheCatalogo() {
   cacheAplicacao.invalidar('catalogo:')
+  // Nome de serviço e barbeiro ativo também aparecem nos relatórios.
+  cacheAplicacao.invalidar('relatorios:')
 }
 
 export function invalidarCacheDisponibilidade() {
   cacheAplicacao.invalidar('disponibilidade:')
   cacheAplicacao.invalidar('estatisticas')
+  cacheAplicacao.invalidar('relatorios:')
 }
 
 export const formatarBarbeiro = (linha) => {
