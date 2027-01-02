@@ -161,6 +161,15 @@ export async function horariosDoDia({ barbeiroId, servicoId, data, agora = new D
 export async function validarIntervaloAgendavel(cliente, { barbeiroId, data, hora, duracaoMinutos }) {
   const inicio = localParaUtc(data, hora)
   const fim = new Date(inicio.getTime() + duracaoMinutos * 60_000)
+  // Travas compartilhadas, sempre nesta ordem: criação de bloqueio
+  // global ou do barbeiro espera esta transação terminar, mas dois
+  // agendamentos continuam concorrentes entre si. Isso fecha a
+  // corrida entre conferir o bloqueio e gravar o agendamento.
+  await cliente.query(
+    `SELECT pg_advisory_xact_lock_shared(hashtext($1)),
+            pg_advisory_xact_lock_shared(hashtext($2))`,
+    ['agenda:global', `agenda:barbeiro:${barbeiroId}`],
+  )
   const { rows } = await cliente.query(
     `SELECT
        EXISTS (SELECT 1 FROM horarios_funcionamento

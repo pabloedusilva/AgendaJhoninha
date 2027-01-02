@@ -132,15 +132,74 @@ export const esquemaFuncionamento = z.object({
     .max(21),
 })
 
+// Bloqueio de um dia (formato antigo, com `data`) ou de um período
+// contínuo (`dataInicio` até `dataFim`, inclusive). Nos dois casos a
+// hora inicial e a final delimitam o intervalo gravado no banco.
+// O teto de 366 dias evita um erro de digitação fechar a agenda por
+// anos; a confirmação de conflitos só é aceita como booleano explícito.
+const diferencaDiasBloqueio = (dataInicio, dataFim) =>
+  (Date.parse(`${dataFim}T00:00:00Z`) - Date.parse(`${dataInicio}T00:00:00Z`)) / 86_400_000
+
 export const esquemaBloqueio = z
   .object({
     barbeiroId: uuid.optional(),
-    data: dataLocal,
+    data: dataLocal.optional(),
+    dataInicio: dataLocal.optional(),
+    dataFim: dataLocal.optional(),
     horaInicio: horaLocal,
     horaFim: horaLocal,
     motivo: z.string().trim().max(200).optional(),
+    confirmarConflitos: z.boolean().optional().default(false),
   })
-  .refine((bloqueio) => bloqueio.horaFim > bloqueio.horaInicio, 'O fim do bloqueio deve ser depois do início.')
+  .strict()
+  .superRefine((bloqueio, contexto) => {
+    const temDataAntiga = bloqueio.data !== undefined
+    const temInicio = bloqueio.dataInicio !== undefined
+    const temFim = bloqueio.dataFim !== undefined
+
+    if (temDataAntiga && (temInicio || temFim)) {
+      contexto.addIssue({
+        code: 'custom',
+        path: ['data'],
+        message: 'Informe um dia ou um período, não os dois.',
+      })
+      return
+    }
+    if (!temDataAntiga && (!temInicio || !temFim)) {
+      contexto.addIssue({
+        code: 'custom',
+        path: ['dataInicio'],
+        message: 'Informe o dia do bloqueio ou o primeiro e o último dia do período.',
+      })
+      return
+    }
+
+    const dataInicio = bloqueio.data ?? bloqueio.dataInicio
+    const dataFim = bloqueio.data ?? bloqueio.dataFim
+    if (dataFim < dataInicio) {
+      contexto.addIssue({
+        code: 'custom',
+        path: ['dataFim'],
+        message: 'O último dia do bloqueio deve ser igual ou depois do primeiro dia.',
+      })
+      return
+    }
+    if (diferencaDiasBloqueio(dataInicio, dataFim) > 366) {
+      contexto.addIssue({
+        code: 'custom',
+        path: ['dataFim'],
+        message: 'O bloqueio pode ter no máximo 366 dias.',
+      })
+      return
+    }
+    if (dataInicio === dataFim && bloqueio.horaFim <= bloqueio.horaInicio) {
+      contexto.addIssue({
+        code: 'custom',
+        path: ['horaFim'],
+        message: 'O fim do bloqueio deve ser depois do início.',
+      })
+    }
+  })
 
 export const esquemaPerfil = z.object({
   nome: z.string().trim().min(2).max(120).optional(),
