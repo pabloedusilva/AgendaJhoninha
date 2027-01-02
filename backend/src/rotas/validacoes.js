@@ -212,6 +212,34 @@ export const esquemaRemoverPushAdmin = z.object({
   endpoint: endpointPush,
 })
 
+// --- Relatórios administrativos -------------------------------------------
+// Período local fechado, com teto de um ano para a agregação nunca
+// virar uma varredura sem limite a partir da dashboard.
+export const esquemaRelatorio = z
+  .object({
+    dataInicio: dataLocal,
+    dataFim: dataLocal,
+  })
+  .strict()
+  .superRefine((periodo, contexto) => {
+    if (periodo.dataFim < periodo.dataInicio) {
+      contexto.addIssue({
+        code: 'custom',
+        message: 'O dia final deve ser igual ou depois do dia inicial.',
+      })
+      return
+    }
+    const inicio = Date.parse(`${periodo.dataInicio}T00:00:00Z`)
+    const fim = Date.parse(`${periodo.dataFim}T00:00:00Z`)
+    const dias = Math.round((fim - inicio) / 86_400_000) + 1
+    if (dias > 366) {
+      contexto.addIssue({
+        code: 'custom',
+        message: 'O relatório pode abranger no máximo 366 dias por vez.',
+      })
+    }
+  })
+
 // --- Avisos aos clientes --------------------------------------------------
 // Título livre ou pré-moldado da dashboard; o servidor só confere
 // tamanho e coerência das datas locais escolhidas.

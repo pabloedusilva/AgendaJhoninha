@@ -100,6 +100,14 @@ const esquemaAmbiente = z.object({
   SEGREDO_CRON_CONCLUSAO_AUTOMATICA: opcional(
     z.string().min(32).max(200).regex(/^\S+$/, 'SEGREDO_CRON_CONCLUSAO_AUTOMATICA sem espaços'),
   ),
+  // Segredo próprio do cron diário de madrugada que limpa
+  // notificações antigas. Separado dos demais para poder ser
+  // revogado sem derrubar lembretes ou conclusão automática. Sem
+  // ele, o endpoint fica desligado e só o relógio interno tenta
+  // limpar se a API estiver acordada no horário.
+  SEGREDO_CRON_LIMPEZA_NOTIFICACOES: opcional(
+    z.string().min(32).max(200).regex(/^\S+$/, 'SEGREDO_CRON_LIMPEZA_NOTIFICACOES sem espaços'),
+  ),
 }).superRefine((dados, contexto) => {
   // Cada URL pública e cada origem precisa ser exatamente
   // esquema://host[:porta], sem caminho, consulta ou credenciais:

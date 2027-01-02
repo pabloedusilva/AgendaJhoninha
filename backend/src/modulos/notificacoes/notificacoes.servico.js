@@ -7,10 +7,10 @@
  * modal. Quem cria não precisa lembrar de chamar o push separado, e
  * o dedupe por id da notificação impede envio duplicado.
  *
- * Remover do modal não apaga do banco: arrastar para o lado ou
- * "remover todas" apenas marca `ocultada_em`. A notificação some da
- * listagem e do badge, o histórico fica preservado e nenhuma limpeza
- * do modal vira DELETE físico pesando na tabela.
+ * Remover do modal não apaga do banco na hora: arrastar para o lado
+ * ou "remover todas" apenas marca `ocultada_em` e `lida_em`. A
+ * notificação some da listagem e do badge; a limpeza automática
+ * apaga fisicamente depois do prazo de retenção, em lotes.
  *
  * Segurança: as rotas que chamam este módulo ficam atrás do login de
  * administrador; SQL sempre parametrizado; ocultar é idempotente
@@ -86,14 +86,14 @@ export async function listarNotificacoes(limite = 50, executor = consultar) {
 /** Marca todas as não lidas visíveis de uma vez: uma consulta só. */
 export async function marcarTodasNotificacoesLidas(executor = consultar) {
   const { rowCount } = await executor(
-    'UPDATE notificacoes SET lida = TRUE WHERE lida = FALSE AND ocultada_em IS NULL',
+    'UPDATE notificacoes SET lida = TRUE, lida_em = COALESCE(lida_em, now()) WHERE lida = FALSE AND ocultada_em IS NULL',
   )
   return rowCount
 }
 
 export async function marcarNotificacaoLida(id, executor = consultar) {
   const { rowCount } = await executor(
-    'UPDATE notificacoes SET lida = TRUE WHERE id = $1 AND ocultada_em IS NULL',
+    'UPDATE notificacoes SET lida = TRUE, lida_em = COALESCE(lida_em, now()) WHERE id = $1 AND ocultada_em IS NULL',
     [id],
   )
   if (rowCount === 0) throw naoEncontrado('Notificação')
@@ -101,13 +101,14 @@ export async function marcarNotificacaoLida(id, executor = consultar) {
 
 /**
  * Remove uma notificação do modal (arrastar para o lado) sem apagar
- * do banco. Idempotente: ocultar de novo mantém a primeira marcação
- * e responde igual; id inexistente continua sendo 404.
+ * do banco na hora. Idempotente: ocultar de novo mantém a primeira
+ * marcação e responde igual; id inexistente continua sendo 404.
  */
 export async function ocultarNotificacao(id, executor = consultar) {
   const { rows } = await executor(
     `UPDATE notificacoes
-        SET ocultada_em = COALESCE(ocultada_em, now()), lida = TRUE
+        SET ocultada_em = COALESCE(ocultada_em, now()), lida = TRUE,
+            lida_em = COALESCE(lida_em, now())
       WHERE id = $1
       RETURNING id`,
     [id],
@@ -118,12 +119,13 @@ export async function ocultarNotificacao(id, executor = consultar) {
 
 /**
  * "Remover todas": limpa o modal inteiro numa única consulta, sem
- * DELETE físico. Retorna quantas saíram da exibição agora.
+ * DELETE físico imediato. Retorna quantas saíram da exibição agora.
  */
 export async function ocultarTodasNotificacoes(executor = consultar) {
   const { rowCount } = await executor(
     `UPDATE notificacoes
-        SET ocultada_em = now(), lida = TRUE
+        SET ocultada_em = now(), lida = TRUE,
+            lida_em = COALESCE(lida_em, now())
       WHERE ocultada_em IS NULL`,
   )
   return rowCount
