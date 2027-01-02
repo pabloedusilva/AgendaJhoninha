@@ -1,6 +1,5 @@
 import { Outlet, NavLink } from 'react-router-dom'
 import { useState } from 'react'
-import { useOfflineDetection } from '@barber/hooks/useOfflineDetection'
 import NotificationsBell from '@barber/components/notifications/NotificationsBell'
 import NotificationsPanel from '@barber/components/notifications/NotificationsPanel'
 import { useNotifications } from '@barber/features/notifications/hooks/useNotifications'
@@ -16,9 +15,6 @@ export default function DashboardLayout() {
 
   const { count: notificationsCount } = useNotifications()
   
-  // Detecta quando o usuário fica offline
-  useOfflineDetection()
-
 
   const navItems = [
     {
@@ -45,6 +41,15 @@ export default function DashboardLayout() {
       icon: (
         <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+        </svg>
+      )
+    },
+    {
+      label: 'Relatórios',
+      path: '/relatorios',
+      icon: (
+        <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 20V10m6 10V4m6 16v-7m4 7H2" />
         </svg>
       )
     },

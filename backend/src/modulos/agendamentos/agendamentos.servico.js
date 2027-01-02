@@ -16,6 +16,10 @@ import {
  vincularInscricoesAoCliente,
 } from '../notificacoes-push/notificacoes-push.servico.js'
 import {
+ sincronizarLembretesAgendamento,
+ sincronizarLembretesSemBloquear,
+} from '../notificacoes-push/lembretes.servico.js'
+import {
  criarNotificacaoAdmin,
  dispararPushDaNotificacao,
 } from '../notificacoes/notificacoes.servico.js'
@@ -48,6 +52,11 @@ export function formatarAgendamento(linha) {
  canceladoEm: linha.status === 'cancelado' && linha.cancelado_em
  ? new Date(linha.cancelado_em).toISOString()
  : null,
+ // Preenchido só quando o cron concluiu um vencido sem marcação
+ // manual; conclusão pelo painel mantém este campo vazio.
+ concluidoAutomaticamenteEm: linha.status === 'concluido' && linha.concluido_automaticamente_em
+ ? new Date(linha.concluido_automaticamente_em).toISOString()
+ : null,
  observacoes: linha.observacoes ?? undefined,
  criadoEm: new Date(linha.criado_em).toISOString(),
  }
@@ -58,7 +67,8 @@ const SELECAO_AGENDAMENTO = `
  a.servico_id, s.nome AS servico_nome,
  c.nome AS cliente_nome, c.telefone AS cliente_telefone,
  a.inicio, a.fim, a.preco_centavos, a.status, a.observacoes, a.criado_em,
- a.cancelado_por, a.cancelado_por_nome, a.cancelado_em
+ a.cancelado_por, a.cancelado_por_nome, a.cancelado_em,
+ a.concluido_automaticamente_em
  FROM agendamentos a
  JOIN barbeiros b ON b.id = a.barbeiro_id
  JOIN servicos s ON s.id = a.servico_id
@@ -117,6 +127,11 @@ export async function criarAgendamento({ barbeiroId, servicoId, data, hora, clie
  },
  { executor: (sql, parametros) => cliente.query(sql, parametros), dispararPush: false },
  )
+ // Lembretes de 1 hora e 10 minutos na mesma transação: agendamento
+ // confirmado nunca nasce sem a fila programada.
+ await sincronizarLembretesAgendamento(rows[0].id, {
+ executor: (sql, parametros) => cliente.query(sql, parametros),
+ })
  const { rows: completos } = await cliente.query(`${SELECAO_AGENDAMENTO} WHERE a.id = $1`, [rows[0].id])
  return formatarAgendamento(completos[0])
  }).then((agendamento) => {
@@ -208,6 +223,7 @@ export async function cancelarAgendamentoDoCliente(id, telefone) {
  if (atuais[0]?.status === 'cancelado') return formatarAgendamento(atuais[0])
  throw conflito('Este agendamento já foi alterado. Atualize a página.')
  }
+ await sincronizarLembretesSemBloquear(id)
  // Notificação interna + push equivalente ao administrador, num
  // fluxo só (sem disparo separado que duplicaria o aviso).
  await criarNotificacaoAdmin({
@@ -278,6 +294,7 @@ export async function alterarStatusAgendamento(id, novoStatus) {
  cancelado_por = CASE WHEN $1 = 'cancelado' THEN 'profissional' ELSE NULL END,
  cancelado_por_nome = NULL,
  cancelado_em = CASE WHEN $1 = 'cancelado' THEN now() ELSE NULL END,
+ concluido_automaticamente_em = NULL,
  atualizado_em = now()
  WHERE id = $2 AND status = ANY($3) RETURNING id`,
  [novoStatus, id, origens],
@@ -289,6 +306,8 @@ export async function alterarStatusAgendamento(id, novoStatus) {
  }
  
  const atualizado = await buscarAgendamentoAdmin(id)
+ // Cancelar/concluir/faltar cancela a fila; reativar reprograma.
+ await sincronizarLembretesSemBloquear(id)
  invalidarCacheDisponibilidade()
  
  // Avisos ao cliente conforme a ação do barbeiro. Concluir o

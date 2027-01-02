@@ -195,6 +195,109 @@ export interface EstatisticasApi {
   proximos: number
 }
 
+export interface ResumoRelatorioApi {
+  total: number
+  confirmados: number
+  concluidos: number
+  cancelados: number
+  faltas: number
+  receitaEstimadaCentavos: number
+  ticketMedioCentavos: number
+  taxaFalta: number
+  taxaCancelamento: number
+  minutosOcupados: number
+}
+
+export interface RelatorioApi {
+  periodo: {
+    dataInicio: string
+    dataFim: string
+    dias: number
+    anterior: {
+      dataInicio: string
+      dataFim: string
+      dias: number
+    }
+  }
+  resumo: ResumoRelatorioApi & {
+    comparacao: {
+      total: number | null
+      concluidos: number | null
+      receitaEstimadaCentavos: number | null
+      ticketMedioCentavos: number | null
+      faltas: number | null
+    }
+    anterior: ResumoRelatorioApi
+  }
+  ocupacao: {
+    minutosFuncionamento: number
+    minutosBloqueados: number
+    minutosDisponiveis: number
+    minutosOcupados: number
+    minutosLivres: number
+    taxa: number | null
+  }
+  porDia: Array<{
+    data: string
+    total: number
+    concluidos: number
+    cancelados: number
+    faltas: number
+    receitaEstimadaCentavos: number
+  }>
+  servicos: Array<{
+    id: string
+    nome: string
+    quantidade: number
+    receitaEstimadaCentavos: number
+    minutos: number
+    participacaoReceita: number
+  }>
+  horarios: Array<{
+    hora: string
+    agendamentos: number
+    concluidos: number
+    faltas: number
+  }>
+  diasSemana: Array<{
+    diaSemana: number
+    agendamentos: number
+    concluidos: number
+    faltas: number
+    receitaEstimadaCentavos: number
+  }>
+  clientes: {
+    novos: number
+    voltaram: number
+    maisAgendam: Array<{
+      nome: string
+      agendamentos: number
+      concluidos: number
+      faltas: number
+      receitaEstimadaCentavos: number
+      ultimaData: string | null
+    }>
+    maisFaltam: Array<{
+      nome: string
+      faltas: number
+      concluidos: number
+      ultimaFalta: string | null
+    }>
+    sumidos: {
+      apos30Dias: number
+      apos45Dias: number
+      apos60Dias: number
+      lista: Array<{
+        nome: string
+        ultimaVisita: string | null
+        diasSemVoltar: number
+        concluidos: number
+      }>
+    }
+  }
+  geradoEm: string
+}
+
 // ---------------------------------------------------------------------------
 // Erro tipado
 // ---------------------------------------------------------------------------
@@ -719,6 +822,14 @@ export async function obterEstatisticas(): Promise<EstatisticasApi> {
     '/api/admin/estatisticas',
   )
   return estatisticas
+}
+
+export async function obterRelatorio(dataInicio: string, dataFim: string): Promise<RelatorioApi> {
+  const parametros = new URLSearchParams({ dataInicio, dataFim })
+  const { relatorio } = await requisicao<{ relatorio: RelatorioApi }>(
+    `/api/admin/relatorios?${parametros.toString()}`,
+  )
+  return relatorio
 }
 
 // ---------------------------------------------------------------------------

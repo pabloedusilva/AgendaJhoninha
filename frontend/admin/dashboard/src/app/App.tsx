@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect } from 'react'
-import { Routes, Route, Navigate, useNavigate } from 'react-router-dom'
+import { lazy, Suspense } from 'react'
+import { Routes, Route, Navigate } from 'react-router-dom'
 import DashboardLayout from './layout/DashboardLayout'
 import RequireAuth from './routes/guards/RequireAuth'
 import AuthLayout from '@auth/layout/AuthLayout'
@@ -14,6 +14,7 @@ const DashboardHome = lazy(() => import('@barber/pages/dashboard/Home'))
 const BookingsList = lazy(() => import('@barber/pages/schedule/BookingsList'))
 const BookingDetails = lazy(() => import('@barber/pages/schedule/BookingDetails'))
 const History = lazy(() => import('@barber/pages/schedule/History'))
+const Relatorios = lazy(() => import('@barber/pages/relatorios/Relatorios'))
 const ServicesList = lazy(() => import('@barber/pages/services/ListServices'))
 const Avisos = lazy(() => import('@barber/pages/avisos/Avisos'))
 const ProfessionalsList = lazy(() => import('@barber/pages/settings/Staff'))
@@ -24,26 +25,6 @@ const NotFoundPage = lazy(() => import('@barber/pages/NotFoundPage'))
 const OfflinePage = lazy(() => import('@barber/pages/offline/OfflinePage'))
 
 export default function App() {
-  const navigate = useNavigate()
-
-  useEffect(() => {
-    const goOffline = () => navigate('/offline', { replace: true })
-    const goOnline = () => {
-      if (window.location.hash.includes('/offline')) {
-        navigate('/dashboard', { replace: true })
-      }
-    }
-
-    if (!navigator.onLine) goOffline()
-
-    window.addEventListener('offline', goOffline)
-    window.addEventListener('online',  goOnline)
-    return () => {
-      window.removeEventListener('offline', goOffline)
-      window.removeEventListener('online',  goOnline)
-    }
-  }, [navigate])
-
   return (
     <Suspense fallback={null}>
       <Routes>
@@ -65,6 +46,10 @@ export default function App() {
 
         <Route path="historico" element={<RequireAuth><DashboardLayout /></RequireAuth>}>
           <Route index element={<History />} />
+        </Route>
+
+        <Route path="relatorios" element={<RequireAuth><DashboardLayout /></RequireAuth>}>
+          <Route index element={<Relatorios />} />
         </Route>
 
         <Route path="servicos" element={<RequireAuth><DashboardLayout /></RequireAuth>}>

@@ -24,6 +24,7 @@ const TABELAS_OBRIGATORIAS = [
   'notificacoes',
   'inscricoes_push',
   'avisos_clientes',
+  'lembretes_push_agendamento',
 ]
 
 let esquemaConfirmado = false
@@ -48,7 +49,13 @@ export async function verificarEsquemaDeploy() {
            AND column_name IN ('cancelado_por', 'cancelado_por_nome', 'cancelado_em')) AS colunas_cancelamento,
        EXISTS (SELECT 1 FROM information_schema.columns
                 WHERE table_schema = 'public' AND table_name = 'notificacoes'
-                  AND column_name = 'ocultada_em') AS notificacoes_ocultadas`,
+                  AND column_name = 'ocultada_em') AS notificacoes_ocultadas,
+       EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'notificacoes'
+                  AND column_name = 'lida_em') AS notificacoes_lida_em,
+       EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'agendamentos'
+                  AND column_name = 'concluido_automaticamente_em') AS conclusao_automatica`,
     [TABELAS_OBRIGATORIAS],
   )
   const linha = rows[0] ?? {}
@@ -57,7 +64,9 @@ export async function verificarEsquemaDeploy() {
     linha.versao_token === true &&
     linha.colunas_sessoes === 5 &&
     linha.colunas_cancelamento === 3 &&
-    linha.notificacoes_ocultadas === true
+    linha.notificacoes_ocultadas === true &&
+    linha.notificacoes_lida_em === true &&
+    linha.conclusao_automatica === true
   if (ok) esquemaConfirmado = true
   return ok
 }

@@ -11,6 +11,7 @@ const BookingPage = lazy(() => import('./pages/BookingPage'))
 const BookingModal = lazy(() => import('./pages/BookingModal'))
 const MyBookingsModal = lazy(() => import('./pages/MyBookingsModal'))
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage'))
+const OfflinePage = lazy(() => import('./pages/OfflinePage'))
 
 export default function App() {
   return (
@@ -24,6 +25,7 @@ export default function App() {
                   <Route path="/" element={<HomePage />} />
                   <Route path="/agendar" element={<BookingModal><BookingPage /></BookingModal>} />
                   <Route path="/agendamentos" element={<MyBookingsModal />} />
+                  <Route path="/offline" element={<OfflinePage />} />
                   <Route path="*" element={<NotFoundPage />} />
                 </Routes>
               </Suspense>

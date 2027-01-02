@@ -7,6 +7,7 @@ import { rotaNaoEncontrada, tratarErros } from './middlewares/erros.js'
 import { cabecalhosSeguranca, corsConfigurado, limiteGlobal } from './middlewares/seguranca.js'
 import { rotasPublicas } from './rotas/publicas.js'
 import { rotasAdmin } from './rotas/admin.js'
+import { rotasInternas } from './rotas/internas.js'
 import { registrarRotasSaude } from './rotas/saude.js'
 import { naoGuardarResposta, registrarTempoResposta } from './middlewares/desempenho.js'
 import { ambiente } from './config/ambiente.js'
@@ -24,13 +25,27 @@ export function criarApp() {
   app.use(cabecalhosSeguranca)
   app.use(naoGuardarResposta)
   app.use(corsConfigurado)
-  app.use(express.json({ limit: '64kb' }))
+  // Os crons internos não enviam corpo: pular o parser JSON nessas
+  // rotas evita erro de corpo virar resposta JSON para o cron e
+  // mantém o contrato de responder só com o status HTTP.
+  const lerJson = express.json({ limit: '64kb' })
+  app.use((requisicao, resposta, proximo) => {
+    if (
+      requisicao.path === '/api/interno/lembretes-push/processar' ||
+      requisicao.path === '/api/interno/agendamentos/concluir-vencidos' ||
+      requisicao.path === '/api/interno/notificacoes/limpar-antigas'
+    ) {
+      return proximo()
+    }
+    return lerJson(requisicao, resposta, proximo)
+  })
   app.use(limiteGlobal)
 
   // Saúde pública (/health, /api/health e /api/saude): primeira
   // consulta da tela de carregamento dos frontends e do Render.
   registrarRotasSaude(app)
 
+  app.use('/api/interno', rotasInternas)
   app.use('/api/publico', rotasPublicas)
   app.use('/api/admin', rotasAdmin)
 

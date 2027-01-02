@@ -3,11 +3,25 @@
  * Sobe o servidor HTTP e encerra com elegância ao receber sinal
  * de desligamento (deploy/restart no Render).
  */
+import { createServer } from 'node:http'
 import { networkInterfaces } from 'node:os'
 import { criarApp } from './app.js'
 import { ambiente } from './config/ambiente.js'
 import { pool } from './database/conexao.js'
 import { verificarEsquemaDeploy } from './database/esquema.js'
+import {
+  iniciarProcessadorLembretesPush,
+  pararProcessadorLembretesPush,
+} from './modulos/notificacoes-push/lembretes.servico.js'
+import {
+  iniciarConclusaoAutomaticaAgendamentos,
+  pararConclusaoAutomaticaAgendamentos,
+} from './modulos/agendamentos/conclusao-automatica.servico.js'
+import {
+  iniciarLimpezaNotificacoesAntigas,
+  pararLimpezaNotificacoesAntigas,
+} from './modulos/notificacoes/limpeza-notificacoes.servico.js'
+import { configurarServidorHttp, fecharServidorHttp } from './servidor-http.js'
 
 // As migrations atuais (sessões, foto, cancelamento e RLS) são obrigatórias:
 // sem ela o servidor NÃO sobe, em vez de autenticar no esquema
@@ -50,7 +64,18 @@ function enderecosRedeLocal() {
   return [...enderecos].sort()
 }
 
-const servidor = criarApp().listen(
+// Relógios internos de apoio aos crons externos: lembretes push,
+// conclusão automática de agendamentos vencidos sem marcação manual
+// e limpeza diária de notificações antigas de madrugada.
+iniciarProcessadorLembretesPush()
+iniciarConclusaoAutomaticaAgendamentos()
+iniciarLimpezaNotificacoesAntigas()
+
+// Servidor HTTP criado explicitamente para aplicar os tempos de
+// conexão (keep-alive longo atrás do proxy do Render) antes de
+// começar a escutar; ver servidor-http.js.
+const servidor = configurarServidorHttp(createServer(criarApp()))
+servidor.listen(
   ambiente.PORT,
   // Bind explícito: o proxy do Render precisa alcançar o processo
   // na porta injetada. A linha Rede continua só em development.
@@ -89,13 +114,26 @@ const servidor = criarApp().listen(
   },
 )
 
+let encerrando = false
 async function encerrar(sinal) {
+  // Sinal repetido durante o desligamento não reinicia o processo
+  // de encerramento nem fecha o pool duas vezes.
+  if (encerrando) return
+  encerrando = true
   console.log(`Recebido ${sinal}, encerrando...`)
-  servidor.close(async () => {
-    await pool.end()
-    process.exit(0)
-  })
-  setTimeout(() => process.exit(1), 10_000).unref()
+  pararProcessadorLembretesPush()
+  pararConclusaoAutomaticaAgendamentos()
+  pararLimpezaNotificacoesAntigas()
+  // Último recurso: se algo travar além do prazo de fechamento das
+  // conexões e do pool, o processo sai mesmo assim para o deploy
+  // não ficar preso na instância antiga.
+  setTimeout(() => process.exit(1), 15_000).unref()
+  // Fecha as conexões ociosas de keep-alive na hora e dá 10
+  // segundos para as requisições em andamento terminarem antes
+  // de forçar; só depois o pool do banco é encerrado.
+  const fechouDentroDoPrazo = await fecharServidorHttp(servidor)
+  await pool.end().catch(() => {})
+  process.exit(fechouDentroDoPrazo ? 0 : 1)
 }
 
 process.on('SIGTERM', () => encerrar('SIGTERM'))

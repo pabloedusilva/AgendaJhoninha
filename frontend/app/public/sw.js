@@ -12,9 +12,9 @@
  * e reinscreve o aparelho se a inscrição rotacionar.
  */
 
-const CACHE_ESTRUTURA = 'agenda-cliente-estrutura-v1'
-const CACHE_ARQUIVOS = 'agenda-cliente-arquivos-v1'
-const ARQUIVOS_ESSENCIAIS = ['/', '/index.html', '/manifest.json', '/favicon/icon-192.png?v=3']
+const CACHE_ESTRUTURA = 'agenda-cliente-estrutura-v3'
+const CACHE_ARQUIVOS = 'agenda-cliente-arquivos-v3'
+const ARQUIVOS_ESSENCIAIS = ['/', '/index.html', '/manifest.json', '/favicon/icon-192.png?v=3', '/assets/images/logos/logo-320w.webp?v=3']
 const LIMITE_ARQUIVOS = 160
 
 async function limitarCache(nome, limite) {
@@ -127,13 +127,16 @@ self.addEventListener('push', (event) => {
     dados = { corpo: event.data ? event.data.text() : '' }
   }
 
-  const titulo = dados.titulo || 'Jhoninha do Corte'
+  // A API envia title/body/icon; titulo/corpo/icone ficam aceitos
+  // para payloads antigos não caírem no texto genérico.
+  const titulo = dados.title || dados.titulo || 'Jhoninha do Corte'
   const opcoes = {
-    body: dados.corpo || 'Você tem uma novidade no seu agendamento.',
-    icon: dados.icone || ICONE_PADRAO,
+    body: dados.body || dados.corpo || 'Você tem uma novidade no seu agendamento.',
+    icon: dados.icon || dados.icone || ICONE_PADRAO,
     badge: dados.badge || ICONE_PADRAO,
     tag: dados.tag || 'agenda-jhoninha',
     renotify: true,
+    requireInteraction: dados.requireInteraction === true,
     vibrate: [80, 40, 80],
     data: {
       // Só destinos internos são aceitos (sem open redirect).
